@@ -1,168 +1,181 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block title %}Home | SAC Management System{% endblock %}
+{% set campus_photos = [
+    ('college-entrance.jpg', 'Main entrance', 'Entrance of the college building', 1086, 709),
+    ('college-main-building.jpg', 'Campus building', 'Campus building with landscaped gardens', 1086, 637),
+    ('college-auditorium-1.jpg', 'Appasaheb Pawar Auditorium', 'Appasaheb Pawar Auditorium at night', 1448, 1086),
+    ('college-arched-building.jpg', 'Library building', 'Library building with arched windows', 1086, 637),
+    ('appasaheb-pawar-research-institute.jpg', 'Appasaheb Pawar College of Agriculture', 'Appasaheb Pawar College of Agriculture building', 1086, 637),
+    ('college-campus-building.jpg', 'Campus lawns', 'Campus building seen across the lawns', 1086, 637),
+] %}
 {% block content %}
-<section class="hero-home" id="home-top" data-scroll-section aria-labelledby="home-title">
-    <div class="hero-copy">
-        <p class="hero-welcome">Welcome to</p>
-        <h2 id="home-title">SAC Management System</h2>
-        <p class="hero-tagline">Empowering Students Through Activities, Innovation and Leadership</p>
-        <div class="actions hero-actions">
-            <a class="btn hero-primary" href="{{ url_for('register') }}">Student Registration</a>
-            <a class="btn hero-outline" href="{{ url_for('login') }}">Student Login</a>
-            <a class="btn hero-outline" href="{{ url_for('teacher_login') }}">Teacher Login</a>
-            <a class="btn hero-text-link" href="#about-sac">Explore SAC <span aria-hidden="true">↓</span></a>
-        </div>
-    </div>
-    <div class="hero-visual hero-slider" data-photo-slider role="region"
+<section class="o-hero" id="home-top" data-scroll-section aria-labelledby="home-title">
+    <div class="o-hero-media hero-slider" data-photo-slider role="region"
         aria-roledescription="carousel" aria-label="College campus photographs">
-        <figure class="hero-slide is-active" data-slide
-            data-caption="Appasaheb Pawar Research Institute"
-            role="group" aria-roledescription="slide" aria-label="1 of 5" aria-hidden="false">
-            <img src="{{ url_for('static', filename='images/appasaheb-pawar-research-institute.jpg') }}"
-                alt="Appasaheb Pawar Research Institute campus building" width="847" height="768"
-                fetchpriority="high" loading="eager" decoding="async">
+        {% for file, caption, alt, w, h in campus_photos %}
+        <figure class="hero-slide{% if loop.first %} is-active{% endif %}" data-slide data-caption="{{ caption }}"
+            role="group" aria-roledescription="slide" aria-label="{{ loop.index }} of {{ campus_photos|length }}"
+            aria-hidden="{{ 'false' if loop.first else 'true' }}">
+            <img src="{{ url_for('static', filename='images/' ~ file) }}" alt="{{ alt }}"
+                width="{{ w }}" height="{{ h }}" decoding="async"
+                {% if loop.first %}fetchpriority="high" loading="eager"{% else %}loading="lazy"{% endif %}>
+            <figcaption>{{ caption }}</figcaption>
         </figure>
-        <figure class="hero-slide" data-slide data-caption="College arched building"
-            role="group" aria-roledescription="slide" aria-label="2 of 5" aria-hidden="true">
-            <img src="{{ url_for('static', filename='images/college-arched-building.jpg') }}"
-                alt="Arched college building surrounded by trees" width="1167" height="768"
-                loading="eager" decoding="async">
-        </figure>
-        <figure class="hero-slide" data-slide data-caption="Appasaheb Pawar Auditorium"
-            role="group" aria-roledescription="slide" aria-label="3 of 5" aria-hidden="true">
-            <img src="{{ url_for('static', filename='images/college-auditorium-1.jpg') }}"
-                alt="Appasaheb Pawar Auditorium" width="1366" height="768"
-                loading="eager" decoding="async">
-        </figure>
-        <figure class="hero-slide" data-slide data-caption="College campus building"
-            role="group" aria-roledescription="slide" aria-label="4 of 5" aria-hidden="true">
-            <img src="{{ url_for('static', filename='images/college-campus-building.jpg') }}"
-                alt="College campus building and landscaped grounds" width="1329" height="768"
-                loading="eager" decoding="async">
-        </figure>
-        <figure class="hero-slide" data-slide data-caption="College main building"
-            role="group" aria-roledescription="slide" aria-label="5 of 5" aria-hidden="true">
-            <img src="{{ url_for('static', filename='images/college-main-building.jpg') }}"
-                alt="College main building framed by campus trees" width="1028" height="768"
-                loading="eager" decoding="async">
-        </figure>
-        <span class="hero-orbit" aria-hidden="true"></span>
-        <button class="slider-control slider-previous" type="button"
-            data-slide-previous aria-label="Previous campus photo">
-            <span aria-hidden="true">&lsaquo;</span>
-        </button>
-        <button class="slider-control slider-next" type="button"
-            data-slide-next aria-label="Next campus photo">
-            <span aria-hidden="true">&rsaquo;</span>
-        </button>
-        <div class="slider-dots" role="group" aria-label="Choose a campus photo">
-            <button type="button" class="slider-dot is-current" data-slide-to="0"
-                aria-label="Show campus photo 1" aria-current="true"></button>
-            <button type="button" class="slider-dot" data-slide-to="1"
-                aria-label="Show campus photo 2"></button>
-            <button type="button" class="slider-dot" data-slide-to="2"
-                aria-label="Show campus photo 3"></button>
-            <button type="button" class="slider-dot" data-slide-to="3"
-                aria-label="Show campus photo 4"></button>
-            <button type="button" class="slider-dot" data-slide-to="4"
-                aria-label="Show campus photo 5"></button>
+        {% endfor %}
+        <div class="o-hero-controls">
+            <button class="slider-control slider-previous" type="button" data-slide-previous aria-label="Previous campus photo">{{ icon('chevron-left', 18) }}</button>
+            <div class="slider-dots" role="group" aria-label="Choose a campus photo">
+                {% for photo in campus_photos %}
+                <button type="button" class="slider-dot{% if loop.first %} is-current{% endif %}" data-slide-to="{{ loop.index0 }}"
+                    aria-label="Show campus photo {{ loop.index }}"{% if loop.first %} aria-current="true"{% endif %}></button>
+                {% endfor %}
+            </div>
+            <button class="slider-control slider-next" type="button" data-slide-next aria-label="Next campus photo">{{ icon('chevron-right', 18) }}</button>
         </div>
         <p class="visually-hidden" data-slide-status aria-live="polite" aria-atomic="true">
-            Campus photo 1 of 5: Appasaheb Pawar Research Institute
+            Campus photo 1 of {{ campus_photos|length }}: {{ campus_photos[0][1] }}
         </p>
     </div>
-</section>
-
-<section class="home-section feature-strip" aria-label="SAC portal highlights" data-reveal>
-    <div class="home-feature-chip"><span aria-hidden="true">▣</span> Student Academic Card</div>
-    <div class="home-feature-chip"><span aria-hidden="true">◎</span> Faculty-wise Management</div>
-    <div class="home-feature-chip"><span aria-hidden="true">✓</span> Secure Class Access</div>
-    <div class="home-feature-chip"><span aria-hidden="true">↗</span> Track Your Application</div>
-    <div class="home-feature-chip"><span aria-hidden="true">↓</span> Download SAC PDF</div>
-</section>
-
-<section class="home-section about-section" id="about-sac" data-scroll-section
-    aria-labelledby="about-title" data-reveal>
-    <div class="section-intro">
-        <span class="eyebrow">YOUR ACADEMIC INFORMATION, ORGANIZED</span>
-        <h2 id="about-title">About Student Academic Card (SAC)</h2>
-        <p>The Student Academic Card (SAC) Management System is designed to help students manage their academic information, submit SAC card applications, track application approval status, and download their academic cards easily.</p>
-        <p>The system provides a convenient and organized platform for students, teachers, and administrators to manage student academic card records.</p>
-        <a class="btn home-secondary" href="#portal-features">Explore SAC <span aria-hidden="true">→</span></a>
+    <div class="wrap o-hero-content">
+        <div class="o-hero-copy">
+            <p class="o-hero-kicker">Welcome to the online</p>
+            <h2 id="home-title">SAC Management System</h2>
+            <p class="o-hero-lead">Apply for your semester-wise Student Academic Card online, follow its review by your class teacher, and download the approved card as a PDF.</p>
+            <div class="o-hero-actions">
+                <a class="o-btn o-btn-primary" href="{{ url_for('register') }}">{{ icon('user-plus', 18) }} New Student Registration</a>
+                <a class="o-btn o-btn-light" href="{{ url_for('login') }}">{{ icon('login', 18) }} Student Sign In</a>
+            </div>
+            <p class="o-hero-staff">Staff members: <a href="{{ url_for('teacher_login') }}">Teacher sign in</a> <span aria-hidden="true">·</span> <a href="{{ url_for('admin_login') }}">Administrator sign in</a></p>
+        </div>
     </div>
-    <section class="home-stats" aria-label="Live college portal statistics">
-        <article class="home-stat-card">
-            <span class="home-stat-icon" aria-hidden="true">♙</span>
-            <strong data-count-up="{{ home_stats.students }}">{{ home_stats.students }}</strong>
-            <span>Total Registered Students</span>
-        </article>
-        <article class="home-stat-card">
-            <span class="home-stat-icon" aria-hidden="true">▤</span>
-            <strong data-count-up="{{ home_stats.applications }}">{{ home_stats.applications }}</strong>
-            <span>Total SAC Applications</span>
-        </article>
-        <article class="home-stat-card">
-            <span class="home-stat-icon" aria-hidden="true">✓</span>
-            <strong data-count-up="{{ home_stats.approved }}">{{ home_stats.approved }}</strong>
-            <span>Approved Applications</span>
-        </article>
-        <article class="home-stat-card">
-            <span class="home-stat-icon" aria-hidden="true">◷</span>
-            <strong data-count-up="{{ home_stats.pending }}">{{ home_stats.pending }}</strong>
-            <span>Pending Applications</span>
-        </article>
-        <article class="home-stat-card">
-            <span class="home-stat-icon" aria-hidden="true">✦</span>
-            <strong data-count-up="{{ home_stats.faculties }}">{{ home_stats.faculties }}</strong>
-            <span>Total Faculties</span>
-        </article>
-    </section>
 </section>
 
-<section class="home-section portal-features" id="portal-features" data-scroll-section
-    aria-labelledby="features-title" data-reveal>
-    <div class="section-heading home-section-heading">
+<section class="wrap o-quick" aria-label="Quick access">
+    <a class="o-quick-item" href="{{ url_for('register') }}">
+        <span class="o-quick-icon">{{ icon('user-plus', 22) }}</span>
+        <span><strong>Registration</strong><small>Create a student account</small></span>
+    </a>
+    <a class="o-quick-item" href="{{ url_for('login') }}">
+        <span class="o-quick-icon">{{ icon('card', 22) }}</span>
+        <span><strong>Apply for SAC</strong><small>Semester I to VI</small></span>
+    </a>
+    <a class="o-quick-item" href="{{ url_for('login') }}">
+        <span class="o-quick-icon">{{ icon('clock', 22) }}</span>
+        <span><strong>Track status</strong><small>Pending, approved or returned</small></span>
+    </a>
+    <a class="o-quick-item" href="{{ url_for('login') }}">
+        <span class="o-quick-icon">{{ icon('download', 22) }}</span>
+        <span><strong>Download card</strong><small>PDF after approval</small></span>
+    </a>
+</section>
+
+<section class="wrap o-section o-about" id="about-sac" data-scroll-section data-reveal aria-labelledby="about-title">
+    <div class="o-about-text">
+        <h2 id="about-title" class="o-title">About Student Academic Card (SAC)</h2>
+        <p>The Student Academic Card records a student's personal, admission, fee, scholarship and academic details for each semester. This portal replaces the paper form: students fill the card online, class teachers verify it, and the approved card can be printed or downloaded at any time.</p>
+        <p>Every card is linked to the student's faculty and class, so only the assigned teacher and administrator can review it. Student names in Marathi are kept exactly as entered and printed in Devanagari on the card.</p>
+    </div>
+    <aside class="o-stats" aria-label="Live portal statistics">
+        <h3>Portal at a glance</h3>
+        <dl>
+            <div><dt>Total Registered Students</dt><dd><strong data-count-up="{{ home_stats.students }}">{{ home_stats.students }}</strong></dd></div>
+            <div><dt>Total SAC Applications</dt><dd><strong data-count-up="{{ home_stats.applications }}">{{ home_stats.applications }}</strong></dd></div>
+            <div><dt>Approved Applications</dt><dd><strong data-count-up="{{ home_stats.approved }}">{{ home_stats.approved }}</strong></dd></div>
+            <div><dt>Pending Applications</dt><dd><strong data-count-up="{{ home_stats.pending }}">{{ home_stats.pending }}</strong></dd></div>
+            <div><dt>Faculties</dt><dd><strong data-count-up="{{ home_stats.faculties }}">{{ home_stats.faculties }}</strong></dd></div>
+        </dl>
+    </aside>
+</section>
+
+<section class="o-band" id="how-to-apply" data-reveal aria-labelledby="steps-title">
+    <div class="wrap o-section">
+        <h2 id="steps-title" class="o-title">How to apply for your SAC card</h2>
+        <ol class="o-steps">
+            <li>
+                <span class="o-step-no">1</span>
+                <h3>Register</h3>
+                <p>Create your account with your full name and a personal email address.</p>
+            </li>
+            <li>
+                <span class="o-step-no">2</span>
+                <h3>Complete your profile</h3>
+                <p>Fill in personal and academic details and upload a recent passport-size photograph.</p>
+            </li>
+            <li>
+                <span class="o-step-no">3</span>
+                <h3>Fill the semester card</h3>
+                <p>Choose the semester, enter admission, fee and subject details, add your signature and submit.</p>
+            </li>
+            <li>
+                <span class="o-step-no">4</span>
+                <h3>Approval &amp; download</h3>
+                <p>Your class teacher reviews the card. Once approved, print or download it as a PDF.</p>
+            </li>
+        </ol>
+    </div>
+</section>
+
+<section class="wrap o-section" id="portal-features" data-scroll-section data-reveal aria-labelledby="features-title">
+    <div class="o-section-head">
         <div>
-            <span class="eyebrow">A SIMPLE, CONNECTED WORKFLOW</span>
-            <h2 id="features-title">Everything you need for your SAC</h2>
+            <h2 id="features-title" class="o-title">Portal services</h2>
         </div>
         <p>One secure portal for student applications and college review.</p>
     </div>
-    <div class="home-feature-grid">
-        <a class="home-feature-card" href="{{ url_for('register') }}">
-            <span class="feature-icon" aria-hidden="true">♙</span>
+    <div class="o-services">
+        <a class="o-service" href="{{ url_for('register') }}">
+            <span class="o-service-icon">{{ icon('user-plus') }}</span>
             <h3>Student Registration</h3>
             <p>Create your student account and complete your academic profile.</p>
-            <span class="feature-link">Get started <span aria-hidden="true">→</span></span>
+            <span class="o-more">Register {{ icon('arrow-right', 16) }}</span>
         </a>
-        <a class="home-feature-card" href="{{ url_for('login') }}">
-            <span class="feature-icon" aria-hidden="true">▣</span>
-            <h3>Student Academic Card</h3>
-            <p>Prepare semester-wise SAC applications using your saved details.</p>
-            <span class="feature-link">Student login <span aria-hidden="true">→</span></span>
+        <a class="o-service" href="{{ url_for('login') }}">
+            <span class="o-service-icon">{{ icon('card') }}</span>
+            <h3>Semester-wise SAC Card</h3>
+            <p>Prepare a separate card for each semester using your saved details.</p>
+            <span class="o-more">Sign in {{ icon('arrow-right', 16) }}</span>
         </a>
-        <article class="home-feature-card">
-            <span class="feature-icon" aria-hidden="true">✦</span>
-            <h3>Faculty-Wise Management</h3>
-            <p>Keep academic records organized by each student's faculty and course.</p>
-        </article>
-        <article class="home-feature-card">
-            <span class="feature-icon" aria-hidden="true">⌂</span>
-            <h3>Class-Wise Access</h3>
-            <p>Provide teachers and administrators access to their assigned classes.</p>
-        </article>
-        <a class="home-feature-card" href="{{ url_for('teacher_login') }}">
-            <span class="feature-icon" aria-hidden="true">✓</span>
-            <h3>Application Approval</h3>
-            <p>Support a clear teacher review and administrator approval process.</p>
-            <span class="feature-link">Staff login <span aria-hidden="true">→</span></span>
+        <a class="o-service" href="{{ url_for('teacher_login') }}">
+            <span class="o-service-icon">{{ icon('check') }}</span>
+            <h3>Teacher Verification</h3>
+            <p>Class teachers approve cards or return them with a reason for correction.</p>
+            <span class="o-more">Staff sign in {{ icon('arrow-right', 16) }}</span>
         </a>
-        <a class="home-feature-card" href="{{ url_for('login') }}">
-            <span class="feature-icon" aria-hidden="true">↓</span>
-            <h3>SAC Card PDF Download</h3>
-            <p>Access your SAC card PDF after the required approval is complete.</p>
-            <span class="feature-link">Student login <span aria-hidden="true">→</span></span>
+        <a class="o-service" href="{{ url_for('login') }}">
+            <span class="o-service-icon">{{ icon('download') }}</span>
+            <h3>SAC Card PDF</h3>
+            <p>Download a print-ready card with photo and signature after approval.</p>
+            <span class="o-more">Sign in {{ icon('arrow-right', 16) }}</span>
         </a>
+        <div class="o-service">
+            <span class="o-service-icon">{{ icon('layers') }}</span>
+            <h3>Faculty &amp; Class Records</h3>
+            <p>Records are organised by faculty and class across Arts, Commerce, Science, BCA and more.</p>
+        </div>
+        <div class="o-service">
+            <span class="o-service-icon">{{ icon('shield') }}</span>
+            <h3>Secure Access</h3>
+            <p>Photos, signatures and Aadhaar details are visible only to the student and assigned staff.</p>
+        </div>
+    </div>
+</section>
+
+<section class="o-band o-gallery-band" data-reveal aria-labelledby="campus-title">
+    <div class="wrap o-section">
+        <div class="o-section-head">
+            <div>
+                <h2 id="campus-title" class="o-title">Our campus</h2>
+            </div>
+        </div>
+        <div class="o-gallery">
+            {% for file, caption, alt, w, h in campus_photos %}
+            <figure class="o-gallery-item{% if loop.first %} is-wide{% endif %}">
+                <img src="{{ url_for('static', filename='images/' ~ file) }}" alt="{{ alt }}" width="{{ w }}" height="{{ h }}" loading="lazy" decoding="async">
+                <figcaption>{{ caption }}</figcaption>
+            </figure>
+            {% endfor %}
+        </div>
     </div>
 </section>
 {% endblock %}

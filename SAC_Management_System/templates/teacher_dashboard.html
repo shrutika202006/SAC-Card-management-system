@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Teacher Dashboard | SAC Portal{% endblock %}
+{% from "_icons.html" import icon %}
 {% block content %}
 <div class="admin-layout">
     {% include "admin_sidebar.html" %}
@@ -10,6 +11,7 @@
                 <h2>{{ logged_user.assigned_class_name }} Student Profiles</h2>
                 <p>{{ logged_user.assigned_faculty }} · {{ pagination.total }} active profile(s)</p>
             </div>
+            <a class="btn" href="{{ url_for('export_students', q=search) }}">{{ icon('download', 18) }} Download Excel</a>
         </div>
         <section class="card admin-card">
             <form class="search-form" method="get" action="{{ url_for('teacher_dashboard') }}">

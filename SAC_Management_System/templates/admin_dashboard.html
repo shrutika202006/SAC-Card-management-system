@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Admin Dashboard | SAC Portal{% endblock %}
+{% from "_icons.html" import icon %}
 {% block content %}
 <div class="admin-layout">
     {% include "admin_sidebar.html" %}
@@ -11,27 +12,32 @@
                 <p>Monitor student registrations and SAC application decisions.</p>
             </div>
             {% if logged_user.role == 'admin' %}
-            <a class="btn" href="{{ url_for('admin_new_sac') }}">＋ Create New SAC Card</a>
+            <a class="btn" href="{{ url_for('admin_new_sac') }}">{{ icon('plus', 18) }} Create New SAC Card</a>
             {% endif %}
         </div>
         <section class="stats-grid" aria-label="Application statistics">
             <article class="stat-card">
+                <span class="stat-icon">{{ icon('users', 20) }}</span>
                 <span class="stat-label">Total Registered Students</span>
                 <strong class="stat-value">{{ stats.students }}</strong>
             </article>
             <article class="stat-card">
+                <span class="stat-icon">{{ icon('file', 20) }}</span>
                 <span class="stat-label">Total SAC Applications</span>
                 <strong class="stat-value">{{ stats.applications }}</strong>
             </article>
             <article class="stat-card pending-stat">
+                <span class="stat-icon">{{ icon('clock', 20) }}</span>
                 <span class="stat-label">Pending Applications</span>
                 <strong class="stat-value">{{ stats.pending }}</strong>
             </article>
             <article class="stat-card approved-stat">
+                <span class="stat-icon">{{ icon('check', 20) }}</span>
                 <span class="stat-label">Approved Applications</span>
                 <strong class="stat-value">{{ stats.approved }}</strong>
             </article>
             <article class="stat-card rejected-stat">
+                <span class="stat-icon">{{ icon('x', 20) }}</span>
                 <span class="stat-label">Rejected Applications</span>
                 <strong class="stat-value">{{ stats.rejected }}</strong>
             </article>
@@ -42,7 +48,12 @@
                     <span class="eyebrow">STUDENT RECORDS</span>
                     <h3>Student Applications</h3>
                 </div>
-                <span class="muted">{{ pagination.total }} result(s)</span>
+                <div class="list-tools">
+                    <span class="muted">{{ pagination.total }} result(s)</span>
+                    {% set export_args = dict(status=selected_status, q=search, academic_year=selected_academic_year, semester=selected_semester) %}
+                    <a class="tool-btn" href="{{ url_for('export_applications', export_format='xlsx', **export_args) }}">{{ icon('download', 16) }} Excel</a>
+                    <a class="tool-btn" href="{{ url_for('export_applications', export_format='pdf', **export_args) }}">{{ icon('file', 16) }} PDF report</a>
+                </div>
             </div>
             {% if stats.applications == 0 %}
             <p class="notice">No SAC applications are available yet. Registered students will still appear in the table.</p>
@@ -84,17 +95,38 @@
                         ('all', 'All'),
                         ('pending', 'Pending'),
                         ('approved', 'Approved'),
-                        ('rejected', 'Rejected')
+                        ('rejected', 'Rejected'),
+                        ('archived', 'Archived (' ~ stats.archived ~ ')')
                     ] %}
                     <a href="{{ url_for('admin_applications', status=filter_key, q=search, academic_year=selected_academic_year, semester=selected_semester) }}"
                         {% if selected_status == filter_key %}class="active" aria-current="page"{% endif %}>{{ filter_label }}</a>
                     {% endfor %}
                 </nav>
             </div>
+            {% set can_manage = logged_user.role == 'admin' %}
+            {% if can_manage %}
+            <form id="bulk-form" method="post" action="{{ url_for('manage_applications') }}" class="bulk-bar" data-bulk-form>
+                <input type="hidden" name="status" value="{{ selected_status }}">
+                <input type="hidden" name="q" value="{{ search }}">
+                <input type="hidden" name="academic_year" value="{{ selected_academic_year }}">
+                <input type="hidden" name="semester" value="{{ selected_semester }}">
+                <span class="bulk-count" data-bulk-count>No cards selected</span>
+                {% if selected_status == 'archived' %}
+                <button class="tool-btn" type="submit" name="action" value="restore" data-bulk-action disabled>{{ icon('history', 16) }} Restore selected</button>
+                <input type="hidden" name="confirm_delete" value="" data-confirm-delete>
+                <button class="tool-btn tool-danger" type="submit" name="action" value="delete" data-bulk-action disabled
+                    data-confirm-message="Permanently delete the selected archived SAC cards? This cannot be undone.">{{ icon('x', 16) }} Delete permanently</button>
+                {% else %}
+                <button class="tool-btn" type="submit" name="action" value="archive" data-bulk-action disabled
+                    data-confirm-message="Move the selected SAC cards to the archive?">{{ icon('layers', 16) }} Archive selected</button>
+                {% endif %}
+            </form>
+            {% endif %}
             <div class="table-wrap">
                 <table class="admin-table">
                     <thead>
                         <tr>
+                            {% if can_manage %}<th class="select-col"><input type="checkbox" aria-label="Select all cards on this page" data-select-all></th>{% endif %}
                             <th>Sr. No.</th>
                             <th>Student Name</th>
                             <th>Email ID</th>
@@ -111,6 +143,7 @@
                     <tbody>
                         {% for student, application in pagination.items %}
                         <tr>
+                            {% if can_manage %}<td class="select-col">{% if application %}<input type="checkbox" name="record_ids" value="{{ application.id }}" form="bulk-form" aria-label="Select card of {{ student.name or student.user.username }}" data-select-row>{% endif %}</td>{% endif %}
                             <td>{{ pagination.first + loop.index0 }}</td>
                             <td>{{ student.name or student.user.username }}</td>
                             <td>{{ student.user.email or '—' }}</td>
@@ -152,6 +185,8 @@
                                 {% if application %}
                                 <div class="admin-actions">
                                     <a href="{{ url_for('admin_application_detail', sac_id=application.id) }}">View Details</a>
+                                    <a href="{{ url_for('download_sac', sac_id=application.id) }}">PDF</a>
+                                    {% if application.is_archived %}<span class="badge status-draft">Archived</span>{% endif %}
                                     {% if logged_user.role == 'admin' %}
                                     <a class="mini-btn" href="{{ url_for('admin_new_sac', student_id=student.id) }}">Create New SAC Card</a>
                                     {% endif %}
@@ -201,7 +236,7 @@
                         </tr>
                         {% else %}
                         <tr>
-                            <td colspan="11">No student applications or registrations match this view.</td>
+                            <td colspan="{{ 12 if can_manage else 11 }}">No student applications or registrations match this view.</td>
                         </tr>
                         {% endfor %}
                     </tbody>

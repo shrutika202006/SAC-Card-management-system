@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Student Records | SAC Portal{% endblock %}
+{% from "_icons.html" import icon %}
 {% block content %}
 <div class="admin-layout">
     {% include "admin_sidebar.html" %}
@@ -10,6 +11,7 @@
                 <h2>Student Records</h2>
                 <p>Student profiles and their latest SAC application.</p>
             </div>
+            <a class="btn" href="{{ url_for('export_students', q=search) }}">{{ icon('download', 18) }} Download Excel</a>
         </div>
         <section class="card">
             <form class="search-form" method="get" action="{{ url_for('admin_students') }}">

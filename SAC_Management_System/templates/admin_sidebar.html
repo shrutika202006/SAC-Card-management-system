@@ -1,25 +1,34 @@
+{% from "_icons.html" import icon %}
 <aside class="admin-sidebar" aria-label="Administration navigation">
+    <div class="admin-sidebar-user">
+        <span class="admin-avatar" aria-hidden="true">{{ (logged_user.username or '?')[:1]|upper }}</span>
+        <span class="admin-user-text">
+            <strong>{{ logged_user.username }}</strong>
+            <small>{{ 'Administrator' if logged_user.role == 'admin' else 'Class Teacher' }}{% if logged_user.assigned_class_name %} · {{ logged_user.assigned_class_name }}{% endif %}</small>
+        </span>
+    </div>
     <span class="admin-sidebar-title">Management</span>
     <a href="{{ url_for('admin_dashboard' if logged_user.role == 'admin' else 'teacher_dashboard') }}"
-        {% if request.endpoint in ['admin_dashboard', 'teacher_dashboard'] %}class="active" aria-current="page"{% endif %}>Dashboard</a>
+        {% if request.endpoint in ['admin_dashboard', 'teacher_dashboard'] %}class="active" aria-current="page"{% endif %}>{{ icon('grid', 18) }}<span>Dashboard</span></a>
     <a href="{{ url_for('admin_applications', status='all') }}"
-        {% if request.endpoint == 'admin_applications' and selected_status == 'all' %}class="active" aria-current="page"{% endif %}>Student Applications</a>
+        {% if request.endpoint == 'admin_applications' and selected_status == 'all' %}class="active" aria-current="page"{% endif %}>{{ icon('file', 18) }}<span>Student Applications</span></a>
     <a href="{{ url_for('admin_applications', status='pending') }}"
-        {% if request.endpoint == 'admin_applications' and selected_status == 'pending' %}class="active" aria-current="page"{% endif %}>Pending Applications</a>
+        {% if request.endpoint == 'admin_applications' and selected_status == 'pending' %}class="active" aria-current="page"{% endif %}>{{ icon('clock', 18) }}<span>Pending Applications</span></a>
     <a href="{{ url_for('admin_applications', status='approved') }}"
-        {% if request.endpoint == 'admin_applications' and selected_status == 'approved' %}class="active" aria-current="page"{% endif %}>Approved Applications</a>
+        {% if request.endpoint == 'admin_applications' and selected_status == 'approved' %}class="active" aria-current="page"{% endif %}>{{ icon('check', 18) }}<span>Approved Applications</span></a>
     <a href="{{ url_for('admin_applications', status='rejected') }}"
-        {% if request.endpoint == 'admin_applications' and selected_status == 'rejected' %}class="active" aria-current="page"{% endif %}>Rejected Applications</a>
+        {% if request.endpoint == 'admin_applications' and selected_status == 'rejected' %}class="active" aria-current="page"{% endif %}>{{ icon('x', 18) }}<span>Rejected Applications</span></a>
     <a href="{{ url_for('admin_students') }}"
-        {% if request.endpoint in ['admin_students', 'admin_student_detail', 'admin_student_photo'] %}class="active" aria-current="page"{% endif %}>Student Records</a>
+        {% if request.endpoint in ['admin_students', 'admin_student_detail', 'admin_student_photo'] %}class="active" aria-current="page"{% endif %}>{{ icon('users', 18) }}<span>Student Records</span></a>
     {% if logged_user.role == 'admin' %}
     <a href="{{ url_for('admin_new_sac') }}"
-        {% if request.endpoint == 'admin_new_sac' %}class="active" aria-current="page"{% endif %}>Create New SAC Card</a>
+        {% if request.endpoint == 'admin_new_sac' %}class="active" aria-current="page"{% endif %}>{{ icon('plus', 18) }}<span>Create New SAC Card</span></a>
     <a href="{{ url_for('admin_deletion_history') }}"
-        {% if request.endpoint == 'admin_deletion_history' %}class="active" aria-current="page"{% endif %}>Deletion History</a>
+        {% if request.endpoint == 'admin_deletion_history' %}class="active" aria-current="page"{% endif %}>{{ icon('history', 18) }}<span>Deletion History</span></a>
     {% endif %}
+    <span class="admin-sidebar-title">Account</span>
+    <a href="{{ url_for('admin_subjects') }}">{{ icon('book', 18) }}<span>Subject Catalog</span></a>
     <a href="{{ url_for('change_password') }}"
-        {% if request.endpoint == 'change_password' %}class="active" aria-current="page"{% endif %}>Change Password</a>
-    <a href="{{ url_for('admin_subjects') }}">Subject Catalog</a>
-    <a href="{{ url_for('logout') }}">Logout</a>
+        {% if request.endpoint == 'change_password' %}class="active" aria-current="page"{% endif %}>{{ icon('key', 18) }}<span>Change Password</span></a>
+    <a class="admin-logout" href="{{ url_for('logout') }}">{{ icon('logout', 18) }}<span>Logout</span></a>
 </aside>
