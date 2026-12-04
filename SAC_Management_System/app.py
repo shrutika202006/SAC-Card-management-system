@@ -32,6 +32,10 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, Tabl
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from PIL import Image as PILImage
+from reportlab.lib.pagesizes import landscape
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
 
 # --------------------------------------------------
 # Flask application and path configuration
@@ -261,6 +265,7 @@ APPLICATION_FILTERS = {
     "pending": PENDING_STATUSES,
     "approved": ("Approved",),
     "rejected": ("Rejected",),
+    "archived": (),
 }
 STUDENT_DELETION_REASONS = (
     "Dummy / Fake Registration",
@@ -520,9 +525,13 @@ class SACRecord(db.Model):
     rejected_by_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
     rejected_at = db.Column(db.DateTime(timezone=True), nullable=True)
     submitted_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    is_archived = db.Column(db.Boolean, nullable=False, default=False)
+    archived_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    archived_by_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     approved_by = db.relationship("User", foreign_keys=[approved_by_id])
+    archived_by = db.relationship("User", foreign_keys=[archived_by_id])
     teacher_approved_by = db.relationship("User", foreign_keys=[teacher_approved_by_id])
     rejected_by = db.relationship("User", foreign_keys=[rejected_by_id])
     subjects = db.relationship(
@@ -822,6 +831,7 @@ def common_context():
         "faculty_classes": FACULTY_CLASSES,
         "deletion_reasons": STUDENT_DELETION_REASONS,
         "logged_user": current_user(),
+        "current_year": datetime.now().year,
     }
 
 
@@ -2194,35 +2204,50 @@ def delete_student_profile(student_id):
     return redirect(url_for("teacher_dashboard"))
 
 
-def render_admin_applications(status_filter):
+def application_list_filters():
+    """Read and sanitise the list filters shared by the table and its exports."""
+    status_filter = request.args.get("status", "all").lower()
     if status_filter not in APPLICATION_FILTERS:
         abort(400)
-
-    search = request.args.get("q", "").strip()[:120]
-    selected_academic_year = request.args.get("academic_year", "").strip()[:20]
     selected_semester = request.args.get("semester", "").strip()
     if selected_semester and selected_semester not in SEMESTERS:
         selected_semester = ""
-    page = max(1, request.args.get("page", 1, type=int) or 1)
+    return {
+        "status": status_filter,
+        "search": request.args.get("q", "").strip()[:120],
+        "academic_year": request.args.get("academic_year", "").strip()[:20],
+        "semester": selected_semester,
+    }
+
+
+def application_list_query(staff, filters):
+    """Student/application rows visible to this staff member for the given filters."""
+    status_filter = filters["status"]
     query = (
         db.session.query(Student, SACRecord)
         .join(User, Student.user_id == User.id)
         .outerjoin(SACRecord, SACRecord.student_id == Student.id)
         .filter(Student.is_deleted.is_(False))
     )
-    staff = current_user()
     assigned_year = (getattr(staff, "assigned_academic_year", None) or "").strip()
     query = staff_assignment_filter(query, staff)
+    if status_filter == "archived":
+        query = query.filter(SACRecord.is_archived.is_(True))
+    else:
+        query = query.filter(or_(
+            SACRecord.id.is_(None),
+            SACRecord.is_archived.is_(False),
+        ))
     if assigned_year:
         query = query.filter(SACRecord.academic_year == assigned_year)
-    if selected_academic_year:
-        query = query.filter(SACRecord.academic_year == selected_academic_year)
-    if selected_semester:
-        query = query.filter(SACRecord.semester == selected_semester)
+    if filters["academic_year"]:
+        query = query.filter(SACRecord.academic_year == filters["academic_year"])
+    if filters["semester"]:
+        query = query.filter(SACRecord.semester == filters["semester"])
     if APPLICATION_FILTERS[status_filter]:
         query = query.filter(SACRecord.status.in_(APPLICATION_FILTERS[status_filter]))
-    if search:
-        term = f"%{search}%"
+    if filters["search"]:
+        term = f"%{filters['search']}%"
         query = query.filter(or_(
             Student.name.ilike(term),
             User.email.ilike(term),
@@ -2230,11 +2255,27 @@ def render_admin_applications(status_filter):
             Student.class_name.ilike(term),
             Student.roll_no.ilike(term),
         ))
-
-    pagination = query.order_by(
+    return query.order_by(
         SACRecord.created_at.desc().nulls_last(),
         Student.id.desc(),
-    ).paginate(page=page, per_page=20, error_out=False)
+    )
+
+
+def render_admin_applications(status_filter):
+    if status_filter not in APPLICATION_FILTERS:
+        abort(400)
+
+    filters = application_list_filters()
+    filters["status"] = status_filter
+    search = filters["search"]
+    selected_academic_year = filters["academic_year"]
+    selected_semester = filters["semester"]
+    page = max(1, request.args.get("page", 1, type=int) or 1)
+    staff = current_user()
+    assigned_year = (getattr(staff, "assigned_academic_year", None) or "").strip()
+    pagination = application_list_query(staff, filters).paginate(
+        page=page, per_page=20, error_out=False
+    )
     scoped_students = staff_assignment_filter(Student.query, staff).filter(
         Student.is_deleted.is_(False)
     )
@@ -2243,6 +2284,8 @@ def render_admin_applications(status_filter):
     ).filter(Student.is_deleted.is_(False))
     if assigned_year:
         scoped_records = scoped_records.filter(SACRecord.academic_year == assigned_year)
+    archived_count = scoped_records.filter(SACRecord.is_archived.is_(True)).count()
+    scoped_records = scoped_records.filter(SACRecord.is_archived.is_(False))
     available_years = [
         year for (year,) in scoped_records.with_entities(
             SACRecord.academic_year
@@ -2276,6 +2319,7 @@ def render_admin_applications(status_filter):
         "pending": scoped_records.filter(SACRecord.status.in_(PENDING_STATUSES)).count(),
         "approved": scoped_records.filter(SACRecord.status == "Approved").count(),
         "rejected": scoped_records.filter(SACRecord.status == "Rejected").count(),
+        "archived": archived_count,
     }
     return render_template(
         "admin_dashboard.html",
@@ -2299,6 +2343,443 @@ def admin_applications():
         abort(403)
     status_filter = request.args.get("status", "all").lower()
     return render_admin_applications(status_filter)
+
+
+def sac_card_id(record):
+    if not record:
+        return ""
+    return f"SAC-{(record.academic_year or '').replace('-', '')}-{record.id:05d}"
+
+
+def format_export_datetime(value):
+    return value.strftime("%d-%m-%Y %H:%M") if value else ""
+
+
+def safe_spreadsheet_value(value):
+    """Prevent spreadsheet formula injection from user-entered text."""
+    if value is None:
+        return ""
+    text_value = str(value)
+    if text_value[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text_value
+    return text_value
+
+
+def application_export_rows(staff, filters):
+    rows = []
+    for index, (student, record) in enumerate(
+        application_list_query(staff, filters).all(), start=1
+    ):
+        if record:
+            if record.status == "Approved":
+                reviewed_at, reviewed_by = record.approved_at, record.approved_by
+            elif record.status == "Rejected":
+                reviewed_at, reviewed_by = record.rejected_at, record.rejected_by
+            elif record.status == "Teacher Approved":
+                reviewed_at, reviewed_by = record.teacher_approved_at, record.teacher_approved_by
+            else:
+                reviewed_at, reviewed_by = None, None
+            status = STATUS_LABELS.get(record.status, record.status)
+        else:
+            reviewed_at, reviewed_by, status = None, None, "No application"
+        rows.append({
+            "sr": index,
+            "card_id": sac_card_id(record),
+            "name": student.name or student.user.username,
+            "marathi_name": student.devanagari_name or "",
+            "email": student.user.email or "",
+            "mobile": student.mobile or "",
+            "faculty": student.faculty or "",
+            "class_name": student.class_name or "",
+            "roll_no": student.roll_no or "",
+            "prn": student.prn or "",
+            "academic_year": record.academic_year if record else "",
+            "semester": record.semester if record else "",
+            "category": record.category if record else "",
+            "status": status,
+            "submitted": format_export_datetime(record.submitted_at if record else None),
+            "reviewed": format_export_datetime(reviewed_at),
+            "reviewed_by": reviewed_by.username if reviewed_by else "",
+            "remarks": (record.remarks or "") if record else "",
+            "archived": "Yes" if record and record.is_archived else "No",
+        })
+    return rows
+
+
+APPLICATION_EXPORT_COLUMNS = (
+    ("sr", "Sr. No.", 8),
+    ("card_id", "Card ID", 20),
+    ("name", "Student Name", 28),
+    ("marathi_name", "Student Name (Marathi)", 28),
+    ("email", "Email ID", 30),
+    ("mobile", "Mobile", 14),
+    ("faculty", "Faculty", 22),
+    ("class_name", "Class", 14),
+    ("roll_no", "Roll No.", 10),
+    ("prn", "PRN", 16),
+    ("academic_year", "Academic Year", 14),
+    ("semester", "Semester", 14),
+    ("category", "Category", 24),
+    ("status", "Status", 20),
+    ("submitted", "Submitted On", 18),
+    ("reviewed", "Reviewed On", 18),
+    ("reviewed_by", "Reviewed By", 16),
+    ("remarks", "Remarks", 36),
+    ("archived", "Archived", 10),
+)
+
+
+def describe_list_filters(filters):
+    parts = [f"Status: {filters['status'].title()}"]
+    if filters["academic_year"]:
+        parts.append(f"Academic year: {filters['academic_year']}")
+    if filters["semester"]:
+        parts.append(f"Semester: {filters['semester']}")
+    if filters["search"]:
+        parts.append(f"Search: {filters['search']}")
+    return " | ".join(parts)
+
+
+def build_excel_report(title, subtitle, columns, rows, staff):
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = title[:31]
+    navy = "10264A"
+    last_column = get_column_letter(len(columns))
+    sheet.merge_cells(f"A1:{last_column}1")
+    sheet["A1"] = COLLEGE
+    sheet["A1"].font = Font(bold=True, size=14, color=navy)
+    sheet.merge_cells(f"A2:{last_column}2")
+    sheet["A2"] = title
+    sheet["A2"].font = Font(bold=True, size=12)
+    sheet.merge_cells(f"A3:{last_column}3")
+    sheet["A3"] = (
+        f"{subtitle}  |  Class: {staff.assigned_faculty or '-'} / "
+        f"{staff.assigned_class_name or '-'}  |  Generated by {staff.username} on "
+        f"{datetime.now().strftime('%d-%m-%Y %H:%M')}"
+    )
+    sheet["A3"].font = Font(italic=True, size=9, color="5A6476")
+
+    header_row = 5
+    thin = Side(style="thin", color="DCE1E9")
+    for column_index, (_, label, width) in enumerate(columns, start=1):
+        cell = sheet.cell(row=header_row, column=column_index, value=label)
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor=navy)
+        cell.alignment = Alignment(vertical="center", wrap_text=True)
+        cell.border = Border(bottom=thin)
+        sheet.column_dimensions[get_column_letter(column_index)].width = width
+    sheet.row_dimensions[header_row].height = 28
+
+    stripe = PatternFill("solid", fgColor="F4F6FA")
+    for row_offset, row in enumerate(rows, start=1):
+        excel_row = header_row + row_offset
+        for column_index, (key, _, _) in enumerate(columns, start=1):
+            value = row[key]
+            cell = sheet.cell(
+                row=excel_row,
+                column=column_index,
+                value=value if isinstance(value, int) else safe_spreadsheet_value(value),
+            )
+            cell.alignment = Alignment(vertical="top", wrap_text=key in {"remarks", "category"})
+            cell.border = Border(bottom=thin)
+            if row_offset % 2 == 0:
+                cell.fill = stripe
+
+    sheet.freeze_panes = sheet.cell(row=header_row + 1, column=3)
+    if rows:
+        sheet.auto_filter.ref = f"A{header_row}:{last_column}{header_row + len(rows)}"
+    sheet.page_setup.orientation = "landscape"
+    sheet.page_setup.fitToWidth = 1
+    sheet.sheet_properties.pageSetUpPr.fitToPage = True
+    sheet.print_title_rows = f"{header_row}:{header_row}"
+
+    output = BytesIO()
+    workbook.save(output)
+    output.seek(0)
+    return output
+
+
+def export_filename(stem, staff, extension):
+    class_part = re.sub(r"[^A-Za-z0-9]+", "-", staff.assigned_class_name or "class").strip("-")
+    return f"{stem}_{class_part}_{datetime.now().strftime('%Y%m%d_%H%M')}.{extension}"
+
+
+def file_download_response(data, filename, mimetype):
+    response = Response(data, mimetype=mimetype)
+    response.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def build_applications_pdf(rows, filters, staff):
+    output = BytesIO()
+    document = SimpleDocTemplate(
+        output,
+        pagesize=landscape(A4),
+        leftMargin=28,
+        rightMargin=28,
+        topMargin=28,
+        bottomMargin=30,
+        title="SAC Applications Report",
+        author=COLLEGE,
+    )
+    styles = getSampleStyleSheet()
+    navy = colors.HexColor("#10264A")
+    heading = ParagraphStyle("ReportCollege", parent=styles["Title"], fontSize=15, textColor=navy, spaceAfter=2)
+    sub = ParagraphStyle("ReportSub", parent=styles["Normal"], fontSize=9, alignment=TA_CENTER, textColor=colors.HexColor("#5A6476"))
+    cell_style = ParagraphStyle("ReportCell", parent=styles["Normal"], fontSize=8, leading=10)
+
+    story = [
+        Paragraph(COLLEGE, heading),
+        Paragraph(ADDRESS, sub),
+        Spacer(1, 6),
+        Paragraph("<b>SAC Applications Report</b>", ParagraphStyle("ReportTitle", parent=styles["Normal"], fontSize=12, alignment=TA_CENTER, textColor=navy)),
+        Paragraph(
+            f"{describe_list_filters(filters)} &nbsp;|&nbsp; Class: {staff.assigned_class_name or '-'}"
+            f" &nbsp;|&nbsp; Generated {datetime.now().strftime('%d-%m-%Y %H:%M')} by {staff.username}"
+            f" &nbsp;|&nbsp; Records: {len(rows)}",
+            sub,
+        ),
+        Spacer(1, 10),
+    ]
+
+    def cell(value):
+        text_value = str(value or "-")
+        if re.search(r"[ऀ-ॿ]", text_value):
+            return sac_pdf_value_paragraph(text_value, styles, fontSize=8, leading=10)
+        return Paragraph(
+            text_value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"),
+            cell_style,
+        )
+
+    header = ["Sr.", "Card ID", "Student Name", "Class", "Roll", "Year", "Semester", "Status", "Submitted", "Reviewed", "Remarks"]
+    data = [header]
+    for row in rows:
+        data.append([
+            row["sr"], cell(row["card_id"]), cell(row["name"]), cell(row["class_name"]),
+            cell(row["roll_no"]), cell(row["academic_year"]), cell(row["semester"]),
+            cell(row["status"]), cell(row["submitted"][:10]), cell(row["reviewed"][:10]),
+            cell(row["remarks"]),
+        ])
+    if not rows:
+        data.append(["", "No records match these filters."] + [""] * 9)
+    table = LongTable(
+        data,
+        colWidths=[26, 92, 120, 58, 36, 50, 60, 80, 58, 58, 148],
+        repeatRows=1,
+    )
+    table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), navy),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, -1), 8),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F4F6FA")]),
+        ("LINEBELOW", (0, 0), (-1, -1), 0.4, colors.HexColor("#DCE1E9")),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    story.append(table)
+
+    def footer(canvas, doc):
+        canvas.saveState()
+        canvas.setFont("Helvetica", 7.5)
+        canvas.setFillColor(colors.HexColor("#5A6476"))
+        canvas.drawString(28, 16, "SAC Management System - computer generated report")
+        canvas.drawRightString(doc.pagesize[0] - 28, 16, f"Page {doc.page}")
+        canvas.restoreState()
+
+    document.build(story, onFirstPage=footer, onLaterPages=footer)
+    output.seek(0)
+    return output.getvalue()
+
+
+@app.route("/admin/applications/export/<export_format>")
+def export_applications(export_format):
+    user = login_required()
+    if not user:
+        return redirect(login_redirect_url())
+    if not is_teacher(user):
+        abort(403)
+    if export_format not in {"xlsx", "pdf"}:
+        abort(404)
+    filters = application_list_filters()
+    rows = application_export_rows(user, filters)
+    if export_format == "xlsx":
+        data = build_excel_report(
+            "SAC Applications", describe_list_filters(filters),
+            APPLICATION_EXPORT_COLUMNS, rows, user,
+        ).getvalue()
+        return file_download_response(
+            data,
+            export_filename("SAC_Applications", user, "xlsx"),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+    return file_download_response(
+        build_applications_pdf(rows, filters, user),
+        export_filename("SAC_Applications", user, "pdf"),
+        "application/pdf",
+    )
+
+
+STUDENT_EXPORT_COLUMNS = (
+    ("sr", "Sr. No.", 8),
+    ("name", "Student Name", 28),
+    ("marathi_name", "Student Name (Marathi)", 28),
+    ("email", "Email ID", 30),
+    ("mobile", "Mobile", 14),
+    ("parent_mobile", "Parent Mobile", 14),
+    ("gender", "Gender", 10),
+    ("date_of_birth", "Date of Birth", 14),
+    ("faculty", "Faculty", 22),
+    ("class_name", "Class", 14),
+    ("roll_no", "Roll No.", 10),
+    ("prn", "PRN", 16),
+    ("abc_id", "ABC ID", 16),
+    ("cards", "SAC Cards", 10),
+    ("latest_status", "Latest Card Status", 20),
+)
+
+
+@app.route("/admin/students/export.xlsx")
+def export_students():
+    user = login_required()
+    if not user:
+        return redirect(login_redirect_url())
+    if not is_teacher(user):
+        abort(403)
+    query = Student.query.join(User, Student.user_id == User.id).filter(
+        Student.is_deleted.is_(False)
+    )
+    query = staff_assignment_filter(query, user)
+    search = request.args.get("q", "").strip()[:120]
+    if search:
+        term = f"%{search}%"
+        query = query.filter(or_(
+            Student.name.ilike(term), User.email.ilike(term),
+            Student.roll_no.ilike(term), Student.prn.ilike(term),
+        ))
+    rows = []
+    for index, student in enumerate(query.order_by(Student.roll_no, Student.name).all(), start=1):
+        records = sorted(
+            (record for record in student.sac_records if not record.is_archived),
+            key=lambda record: (record.created_at or datetime.min, record.id),
+        )
+        latest = records[-1] if records else None
+        rows.append({
+            "sr": index,
+            "name": student.name or student.user.username,
+            "marathi_name": student.devanagari_name or "",
+            "email": student.user.email or "",
+            "mobile": student.mobile or "",
+            "parent_mobile": student.parent_mobile or "",
+            "gender": student.gender or "",
+            "date_of_birth": student.date_of_birth or "",
+            "faculty": student.faculty or "",
+            "class_name": student.class_name or "",
+            "roll_no": student.roll_no or "",
+            "prn": student.prn or "",
+            "abc_id": student.abc_id or "",
+            "cards": len(records),
+            "latest_status": STATUS_LABELS.get(latest.status, latest.status) if latest else "No application",
+        })
+    data = build_excel_report(
+        "Student Records", f"Search: {search}" if search else "All active students",
+        STUDENT_EXPORT_COLUMNS, rows, user,
+    ).getvalue()
+    return file_download_response(
+        data,
+        export_filename("Student_Records", user, "xlsx"),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+def remove_unreferenced_record_images(record):
+    """Delete a removed card's private image files unless another record still uses them."""
+    for filename in {record.student_photo, record.student_signature}:
+        if not filename:
+            continue
+        still_used = (
+            SACRecord.query.filter(
+                SACRecord.id != record.id,
+                or_(SACRecord.student_photo == filename, SACRecord.student_signature == filename),
+            ).first()
+            or Student.query.filter(Student.photo_filename == filename).first()
+        )
+        if not still_used:
+            remove_sac_image(filename)
+
+
+def apply_record_management_action(user, record, action):
+    if action == "archive":
+        if record.is_archived:
+            return False
+        record.is_archived = True
+        record.archived_at = datetime.now(timezone.utc)
+        record.archived_by_id = user.id
+    elif action == "restore":
+        if not record.is_archived:
+            return False
+        record.is_archived = False
+        record.archived_at = None
+        record.archived_by_id = None
+    elif action == "delete":
+        if not record.is_archived:
+            return False
+        remove_unreferenced_record_images(record)
+        db.session.delete(record)
+    else:
+        abort(404)
+    return True
+
+
+RECORD_ACTION_MESSAGES = {
+    "archive": "{count} SAC card(s) moved to the archive.",
+    "restore": "{count} SAC card(s) restored to the active list.",
+    "delete": "{count} archived SAC card(s) permanently deleted.",
+}
+
+
+@app.route("/admin/applications/manage", methods=["POST"])
+def manage_applications():
+    """Archive, restore or permanently delete one or more SAC cards (admin only)."""
+    user = login_required()
+    if not user:
+        return redirect(login_redirect_url())
+    if user.role != "admin":
+        abort(403)
+    action = request.form.get("action", "")
+    if action not in RECORD_ACTION_MESSAGES:
+        abort(400)
+    if action == "delete" and request.form.get("confirm_delete") != "yes":
+        flash("Confirm permanent deletion before continuing.", "error")
+        return redirect(url_for("admin_applications", status="archived"))
+    record_ids = {
+        int(value) for value in request.form.getlist("record_ids") if value.isdigit()
+    }
+    if not record_ids:
+        flash("Select at least one SAC card first.", "warning")
+        return redirect(request.referrer or url_for("admin_dashboard"))
+
+    changed = 0
+    for record in SACRecord.query.filter(SACRecord.id.in_(record_ids)).all():
+        if not staff_can_access_student(user, record.student):
+            continue
+        if apply_record_management_action(user, record, action):
+            changed += 1
+    db.session.commit()
+    if changed:
+        flash(RECORD_ACTION_MESSAGES[action].format(count=changed), "success")
+    else:
+        flash("No selected SAC cards could be changed.", "warning")
+    return redirect(url_for(
+        "admin_applications",
+        status=request.form.get("status", "all"),
+        q=request.form.get("q", ""),
+        academic_year=request.form.get("academic_year", ""),
+        semester=request.form.get("semester", ""),
+    ))
 
 
 @app.route("/admin/students")
@@ -2725,8 +3206,20 @@ def admin_subjects():
 
 
 @app.cli.command("provision-class-staff")
-def provision_class_staff():
+@click.option(
+    "--password-env",
+    default=None,
+    help="Environment variable holding the initial password for newly created accounts.",
+)
+def provision_class_staff(password_env):
     """Create or update one teacher and one admin account for every class."""
+    shared_initial_password = None
+    if password_env:
+        shared_initial_password = os.getenv(password_env, "")
+        if len(shared_initial_password) < 12:
+            raise click.ClickException(
+                f"{password_env} must be set to a password of at least 12 characters."
+            )
     created = 0
     updated = 0
     try:
@@ -2749,7 +3242,9 @@ def provision_class_staff():
                     else:
                         db.session.add(User(
                             username=username,
-                            password_hash=generate_password_hash(f"SAC@{username}"),
+                            password_hash=generate_password_hash(
+                                shared_initial_password or f"SAC@{username}"
+                            ),
                             role=role,
                             assigned_faculty=faculty,
                             assigned_class_name=class_name,
@@ -2768,7 +3263,10 @@ def provision_class_staff():
         raise
 
     click.echo(f"Class staff accounts provisioned. Created: {created}; updated: {updated}.")
-    click.echo("Initial passwords follow SAC@<username>; users must change them at first login.")
+    if shared_initial_password:
+        click.echo(f"New accounts use the initial password stored in {password_env}; users must change it at first login.")
+    else:
+        click.echo("Initial passwords follow SAC@<username>; users must change them at first login.")
 
 
 @app.cli.command("assign-staff")
@@ -2957,6 +3455,9 @@ with app.app_context():
             "rejected_by_id": 'INTEGER REFERENCES "user"(id)',
             "rejected_at": "TIMESTAMP WITH TIME ZONE",
             "submitted_at": "TIMESTAMP WITH TIME ZONE",
+            "is_archived": "BOOLEAN NOT NULL DEFAULT FALSE",
+            "archived_at": "TIMESTAMP WITH TIME ZONE",
+            "archived_by_id": "INTEGER",
         },
         "student_subject": {
             "marks_obtained": "VARCHAR(20) DEFAULT ''",

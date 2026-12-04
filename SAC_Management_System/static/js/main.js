@@ -712,4 +712,45 @@ document.addEventListener("DOMContentLoaded", () => {
         refreshStatuses();
         window.setInterval(refreshStatuses, 30000);
     }
+    const bulkForm = document.querySelector("[data-bulk-form]");
+    if (bulkForm) {
+        const rowBoxes = Array.from(document.querySelectorAll("[data-select-row]"));
+        const selectAll = document.querySelector("[data-select-all]");
+        const countLabel = bulkForm.querySelector("[data-bulk-count]");
+        const actionButtons = bulkForm.querySelectorAll("[data-bulk-action]");
+        const confirmDelete = bulkForm.querySelector("[data-confirm-delete]");
+        const syncBulkState = () => {
+            const selected = rowBoxes.filter(box => box.checked).length;
+            countLabel.textContent = selected
+                ? `${selected} card${selected === 1 ? "" : "s"} selected`
+                : "No cards selected";
+            actionButtons.forEach(button => { button.disabled = selected === 0; });
+            bulkForm.classList.toggle("has-selection", selected > 0);
+            if (selectAll) {
+                selectAll.checked = selected > 0 && selected === rowBoxes.length;
+                selectAll.indeterminate = selected > 0 && selected < rowBoxes.length;
+            }
+        };
+        rowBoxes.forEach(box => box.addEventListener("change", syncBulkState));
+        if (selectAll) {
+            selectAll.disabled = rowBoxes.length === 0;
+            selectAll.addEventListener("change", () => {
+                rowBoxes.forEach(box => { box.checked = selectAll.checked; });
+                syncBulkState();
+            });
+        }
+        actionButtons.forEach(button => {
+            button.addEventListener("click", event => {
+                const message = button.dataset.confirmMessage;
+                if (message && !window.confirm(message)) {
+                    event.preventDefault();
+                    return;
+                }
+                if (confirmDelete) {
+                    confirmDelete.value = button.value === "delete" ? "yes" : "";
+                }
+            });
+        });
+        syncBulkState();
+    }
 });

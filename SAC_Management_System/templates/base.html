@@ -1,60 +1,108 @@
 <!doctype html>
+{% from "_icons.html" import icon %}
+{% set workspace_endpoints = ['admin_dashboard', 'teacher_dashboard', 'admin_applications', 'admin_students', 'admin_deletion_history', 'admin_student_detail', 'admin_student_photo', 'admin_application_detail', 'change_password', 'admin_new_sac'] %}
 <html lang="en">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#10264A">
 <title>{% block title %}SAC Management System{% endblock %}</title>
+<link rel="icon" type="image/png" href="{{ url_for('static', filename='images/college_logo.png') }}">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/official.css') }}">
 <script defer src="{{ url_for('static', filename='js/main.js') }}"></script>
 </head>
-<body class="{% if request.endpoint == 'home' %}home-page{% endif %}{% if request.endpoint in ['sac_preview', 'download_sac'] %} sac-preview-page{% endif %}{% if request.endpoint in ['admin_dashboard', 'teacher_dashboard', 'admin_applications', 'admin_students', 'admin_deletion_history', 'admin_student_detail', 'admin_student_photo', 'admin_application_detail', 'change_password'] %} admin-workspace-page{% endif %}">
-<header class="site-header">
-  <div class="brand-lockup">
-    <img class="logo" src="{{ url_for('static', filename='images/college_logo.png') }}" alt="College logo">
-    <div class="brand">
-      <span class="trust-name">{{ trust_name }}</span>
-      <h1>{{ college_name }}</h1>
-      <p>{{ college_address }}</p>
-      <strong>Student Academic Card Management System</strong>
-    </div>
+<body class="{% if request.endpoint == 'home' %}home-page{% endif %}{% if request.endpoint in ['sac_preview', 'download_sac'] %} sac-preview-page{% endif %}{% if request.endpoint in workspace_endpoints and logged_user and logged_user.role != 'student' %} admin-workspace-page{% endif %}">
+<a class="skip-link" href="#main-content">Skip to main content</a>
+
+<div class="topbar">
+  <div class="wrap topbar-inner">
+    <span class="topbar-trust">{{ trust_name }}</span>
+    <span class="topbar-portal">Student Academic Card Portal</span>
   </div>
-  <button class="menu-toggle" aria-label="Toggle navigation" aria-expanded="false" aria-controls="primary-nav">☰</button>
+</div>
+
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand-lockup" href="{{ url_for('home') }}" aria-label="Go to portal home">
+      <img class="logo" src="{{ url_for('static', filename='images/college_logo.png') }}" alt="College logo" width="84" height="84">
+      <div class="brand">
+        <h1>{{ college_name }}</h1>
+        <p>{{ college_address }}</p>
+      </div>
+    </a>
+    <div class="header-badge" aria-hidden="true">
+      <span>SAC</span>
+      <small>Management<br>System</small>
+    </div>
+    <button class="menu-toggle" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="primary-nav">{{ icon('menu', 22) }}<span>Menu</span></button>
+  </div>
 </header>
+
 <nav class="nav" id="primary-nav" aria-label="Primary navigation" {% if request.endpoint == 'home' %}data-home-nav{% endif %}>
+<div class="wrap nav-inner">
 <a href="{{ url_for('home') }}" {% if request.endpoint == 'home' %}class="active" aria-current="page" data-section-link="home-top"{% endif %}>Home</a>
 <a href="{{ url_for('home') }}#about-sac" {% if request.endpoint == 'home' %}data-section-link="about-sac"{% endif %}>About SAC</a>
 {% if logged_user %}
 {% if logged_user.role == 'student' %}
 <a href="{{ url_for('profile') }}" {% if request.endpoint in ['profile', 'profile_photo'] %}class="active" aria-current="page"{% endif %}>My Profile</a>
 {% else %}
-<a href="{{ url_for('admin_dashboard' if logged_user.role == 'admin' else 'teacher_dashboard') }}" {% if request.endpoint in ['admin_dashboard', 'teacher_dashboard', 'admin_applications', 'admin_students', 'admin_deletion_history', 'admin_student_detail', 'admin_student_photo', 'admin_application_detail', 'change_password'] %}class="active" aria-current="page"{% endif %}>{% if logged_user.role == 'admin' %}Admin Dashboard{% else %}Teacher Dashboard{% endif %}</a>
+<a href="{{ url_for('admin_dashboard' if logged_user.role == 'admin' else 'teacher_dashboard') }}" {% if request.endpoint in workspace_endpoints %}class="active" aria-current="page"{% endif %}>{% if logged_user.role == 'admin' %}Admin Dashboard{% else %}Teacher Dashboard{% endif %}</a>
 <a href="{{ url_for('admin_subjects') }}">Subject Catalog</a>
 {% endif %}
-<a href="{{ url_for('logout') }}">Logout ({{ logged_user.email if logged_user.role == 'student' and logged_user.email else logged_user.username }})</a>
+<a class="nav-logout" href="{{ url_for('logout') }}">Logout <span class="nav-user">({{ logged_user.email if logged_user.role == 'student' and logged_user.email else logged_user.username }})</span></a>
 {% else %}
 <a href="{{ url_for('login') }}" {% if request.endpoint == 'login' %}class="active" aria-current="page"{% endif %}>Student Login</a>
 <a href="{{ url_for('teacher_login') }}" {% if request.endpoint == 'teacher_login' %}class="active" aria-current="page"{% endif %}>Teacher Login</a>
 <a href="{{ url_for('admin_login') }}" {% if request.endpoint == 'admin_login' %}class="active" aria-current="page"{% endif %}>Admin Login</a>
 {% endif %}
 <a href="{{ url_for('home') }}#college-footer" {% if request.endpoint == 'home' %}data-section-link="college-footer"{% endif %}>Contact Us</a>
+</div>
 </nav>
-<main class="container{% if request.endpoint == 'home' %} home-container{% endif %}">
+
+<main class="container{% if request.endpoint == 'home' %} home-container{% endif %}" id="main-content">
 {% with messages = get_flashed_messages(with_categories=true) %}{% if messages %}<div class="messages" role="region" aria-label="Notifications">{% for category,message in messages %}<div class="alert {{ category }}">{{ message }}</div>{% endfor %}</div>{% endif %}{% endwith %}
 {% block content %}{% endblock %}
 </main>
+
 <footer class="site-footer" id="college-footer" {% if request.endpoint == 'home' %}data-scroll-section{% endif %}>
-  <div class="footer-main">
-    <img class="footer-logo" src="{{ url_for('static', filename='images/college_logo.png') }}" alt="College logo">
-    <div class="footer-college">
-      <h2>{{ college_name }}</h2>
-      <p>{{ college_address }}</p>
+  <div class="wrap footer-grid">
+    <div class="footer-about">
+      <div class="footer-brand">
+        <img class="footer-logo" src="{{ url_for('static', filename='images/college_logo.png') }}" alt="College logo" width="64" height="64">
+        <h2>{{ college_name }}</h2>
+      </div>
+      <p class="footer-address">{{ icon('map-pin', 16) }}<span>{{ college_address }}</span></p>
+      <a class="footer-website" href="https://www.spmcshardanagar.org" target="_blank" rel="noopener noreferrer">
+        Official college website {{ icon('external', 15) }}
+      </a>
     </div>
-    <a class="footer-website" href="https://www.spmcshardanagar.org" target="_blank" rel="noopener noreferrer">
-      Official college website <span aria-hidden="true">↗</span>
-    </a>
+    <div class="footer-col">
+      <h3>Students</h3>
+      <ul>
+        <li><a href="{{ url_for('register') }}">New registration</a></li>
+        <li><a href="{{ url_for('login') }}">Student sign in</a></li>
+        <li><a href="{{ url_for('home') }}#how-to-apply">How to apply</a></li>
+      </ul>
+    </div>
+    <div class="footer-col">
+      <h3>Staff</h3>
+      <ul>
+        <li><a href="{{ url_for('teacher_login') }}">Teacher sign in</a></li>
+        <li><a href="{{ url_for('admin_login') }}">Administrator sign in</a></li>
+      </ul>
+    </div>
   </div>
-  <div class="developer-credit">
-    <span>Developed by Shrutika Pramod Kakade</span>
-    <span>Mobile No.: 9423351880</span>
+  <div class="footer-bottom">
+    <div class="wrap footer-bottom-inner">
+      <span>&copy; {{ current_year }} SAC Management System. All rights reserved.</span>
+      <span class="developer-credit">
+        <span>Developed by Shrutika Pramod Kakade</span>
+        <span>Mobile No.: 9423351880</span>
+      </span>
+    </div>
   </div>
 </footer>
 <button class="scroll-to-top" type="button" aria-label="Scroll to top" title="Scroll to top">

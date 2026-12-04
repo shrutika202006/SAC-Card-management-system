@@ -447,11 +447,12 @@ class SACWorkflowTests(unittest.TestCase):
         self.assertIn(b"href=\"/login\"", response.data)
         self.assertIn(b"href=\"/teacher/login\"", response.data)
         self.assertIn(b"href=\"/admin/login\"", response.data)
-        self.assertEqual(response.data.count(b'aria-roledescription="slide"'), 5)
+        self.assertEqual(response.data.count(b'aria-roledescription="slide"'), 6)
         self.assertIn(b"data-slide-previous", response.data)
         self.assertIn(b"data-slide-next", response.data)
         self.assertIn(b'data-section-link="about-sac"', response.data)
         for photo_name in (
+            "college-entrance.jpg",
             "appasaheb-pawar-research-institute.jpg",
             "college-arched-building.jpg",
             "college-auditorium-1.jpg",

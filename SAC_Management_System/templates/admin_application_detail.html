@@ -12,7 +12,7 @@
             </div>
             <div class="actions-inline">
                 {% if logged_user.role == 'admin' %}
-                <a class="btn" href="{{ url_for('admin_new_sac', student_id=record.student_id) }}">＋ Create New SAC Card</a>
+                <a class="btn" href="{{ url_for('admin_new_sac', student_id=record.student_id) }}">Create New SAC Card</a>
                 {% endif %}
                 <a class="btn secondary" href="{{ url_for('admin_dashboard' if logged_user.role == 'admin' else 'teacher_dashboard') }}">← Dashboard</a>
             </div>
