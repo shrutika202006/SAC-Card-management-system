@@ -4,7 +4,7 @@ import re
 import secrets
 import uuid
 from io import BytesIO
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import click
 from flask import (
     Flask,
@@ -116,6 +116,8 @@ def sac_pdf_table_value(value, styles):
 load_dotenv(os.path.join(BASE_DIR, ".env"))
 APP_ENV = os.getenv("APP_ENV", "development").strip().lower()
 IS_PRODUCTION = APP_ENV == "production"
+# Public demo deployments (e.g. Vercel): seeds sample data and easy logins.
+DEMO_MODE = os.getenv("DEMO_MODE", "").strip().lower() == "true" and not IS_PRODUCTION
 SECRET_KEY = os.getenv("SECRET_KEY")
 DATABASE_URL = os.getenv("DATABASE_URL")
 
@@ -833,6 +835,7 @@ def common_context():
         "logged_user": current_user(),
         "current_year": datetime.now().year,
         "today": datetime.now(),
+        "demo_mode": DEMO_MODE,
     }
 
 
@@ -872,6 +875,8 @@ LOCAL_STAFF_LOGINS = (
     ("admin", "admin@123", "admin"),
     ("teacher", "teacher@123", "teacher"),
 )
+DEMO_STUDENT_EMAIL = "student@demo.com"
+DEMO_STUDENT_PASSWORD = "student@123"
 
 
 def staff_sees_all_classes(user):
@@ -3532,6 +3537,64 @@ def ensure_local_admin():
             print(f"Local {role} login -> username: {username}  password: {password}")
         db.session.commit()
         print("Admin: /admin/login   Teacher: /teacher/login")
+
+
+def seed_demo_data():
+    """Fill an empty demo database with sample students and SAC cards."""
+    with app.app_context():
+        if Student.query.first():
+            return
+        now = datetime.now(timezone.utc)
+        reviewer = User.query.filter_by(username="teacher").first()
+        samples = [
+            ("Sakshi Deshmukh", "BCA", "FYBCA", "Submitted"),
+            ("Pooja Jadhav", "BCA", "FYBCA", "Approved"),
+            ("Snehal Pawar", "B.Com.", "SYBCom", "Rejected"),
+            ("Aarti Shinde", "B.Sc.", "TYBSc", "Submitted"),
+            ("Komal Gaikwad", "B.A.", "FYBA", "Approved"),
+            ("Priya Kale", "BCS / B.Sc. Computer Science", "SYBCS", "Draft"),
+            ("Rutuja More", "BCA", "SYBCA", "Teacher Approved"),
+            ("Neha Kadam", "B.Com.", "FYBCom", "Approved"),
+        ]
+        for index, (name, faculty, class_name, status) in enumerate(samples):
+            email = DEMO_STUDENT_EMAIL if index == 1 else f"demo{index + 1}@example.com"
+            user = User(
+                username=email,
+                email=email,
+                password_hash=generate_password_hash(DEMO_STUDENT_PASSWORD),
+                role="student",
+            )
+            db.session.add(user)
+            db.session.flush()
+            student = Student(
+                user_id=user.id, name=name, faculty=faculty, class_name=class_name,
+                roll_no=str(101 + index), mobile=f"98000000{index:02d}",
+            )
+            db.session.add(student)
+            db.session.flush()
+            record = SACRecord(
+                student_id=student.id, academic_year="2026-27", semester="Semester I",
+                status=status, category="Open / General",
+            )
+            if status != "Draft":
+                record.submitted_at = now - timedelta(days=index + 1)
+            if status == "Approved":
+                record.approved_at = now - timedelta(hours=index)
+            if status == "Teacher Approved" and reviewer:
+                record.teacher_approved_by_id = reviewer.id
+                record.teacher_approved_at = now
+            if status == "Rejected":
+                record.rejected_at = now
+                record.remarks = "Fee receipt is missing. Please upload and resubmit."
+                if reviewer:
+                    record.rejected_by_id = reviewer.id
+            db.session.add(record)
+        db.session.commit()
+
+
+if DEMO_MODE:
+    ensure_local_admin()
+    seed_demo_data()
 
 
 if __name__ == "__main__":

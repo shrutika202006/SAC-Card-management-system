@@ -16,6 +16,9 @@
 </head>
 <body class="{% if request.endpoint == 'home' %}home-page{% endif %}{% if request.endpoint in ['sac_preview', 'download_sac'] %} sac-preview-page{% endif %}{% if request.endpoint in workspace_endpoints and logged_user and logged_user.role != 'student' %} admin-workspace-page{% endif %}">
 <a class="skip-link" href="#main-content">Skip to main content</a>
+{% if demo_mode %}
+<div class="demo-strip" role="note">Demo website: sample data only and it resets from time to time. Please do not enter real personal information. &nbsp;Logins: admin / admin@123 · teacher / teacher@123 · student@demo.com / student@123</div>
+{% endif %}
 {% set is_workspace = request.endpoint in workspace_endpoints and logged_user and logged_user.role != 'student' %}
 {% if is_workspace %}
 <header class="app-bar">
