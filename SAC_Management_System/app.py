@@ -3206,8 +3206,20 @@ def admin_subjects():
 
 
 @app.cli.command("provision-class-staff")
-def provision_class_staff():
+@click.option(
+    "--password-env",
+    default=None,
+    help="Environment variable holding the initial password for newly created accounts.",
+)
+def provision_class_staff(password_env):
     """Create or update one teacher and one admin account for every class."""
+    shared_initial_password = None
+    if password_env:
+        shared_initial_password = os.getenv(password_env, "")
+        if len(shared_initial_password) < 12:
+            raise click.ClickException(
+                f"{password_env} must be set to a password of at least 12 characters."
+            )
     created = 0
     updated = 0
     try:
@@ -3230,7 +3242,9 @@ def provision_class_staff():
                     else:
                         db.session.add(User(
                             username=username,
-                            password_hash=generate_password_hash(f"SAC@{username}"),
+                            password_hash=generate_password_hash(
+                                shared_initial_password or f"SAC@{username}"
+                            ),
                             role=role,
                             assigned_faculty=faculty,
                             assigned_class_name=class_name,
@@ -3249,7 +3263,10 @@ def provision_class_staff():
         raise
 
     click.echo(f"Class staff accounts provisioned. Created: {created}; updated: {updated}.")
-    click.echo("Initial passwords follow SAC@<username>; users must change them at first login.")
+    if shared_initial_password:
+        click.echo(f"New accounts use the initial password stored in {password_env}; users must change it at first login.")
+    else:
+        click.echo("Initial passwords follow SAC@<username>; users must change them at first login.")
 
 
 @app.cli.command("assign-staff")

@@ -1,0 +1,39 @@
+# Render Blueprint: https://render.com/docs/blueprint-spec
+# Creates the SAC portal web service and its PostgreSQL database.
+services:
+  - type: web
+    name: sac-portal
+    runtime: python
+    plan: free            # change to "starter" and add the disk below to keep uploaded photos
+    rootDir: SAC_Management_System
+    buildCommand: pip install -r requirements.txt
+    # Creates the class Teacher/Admin logins on first deploy (existing ones are left untouched),
+    # then starts the web server.
+    startCommand: flask --app app provision-class-staff --password-env STAFF_INITIAL_PASSWORD && gunicorn app:app --workers 2 --timeout 120
+    healthCheckPath: /
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: APP_ENV
+        value: production
+      - key: SECRET_KEY
+        generateValue: true
+      - key: STAFF_INITIAL_PASSWORD
+        generateValue: true
+      - key: UPLOAD_DIR
+        value: /tmp/sac_uploads   # free plan: temporary; use /var/data/sac_uploads with a disk
+      - key: DATABASE_URL
+        fromDatabase:
+          name: sac-portal-db
+          property: connectionString
+    # Paid plans only — uncomment together with plan: starter and UPLOAD_DIR=/var/data/sac_uploads
+    # disk:
+    #   name: sac-uploads
+    #   mountPath: /var/data
+    #   sizeGB: 1
+
+databases:
+  - name: sac-portal-db
+    plan: free
+    databaseName: sac_management
+    user: sac_admin
