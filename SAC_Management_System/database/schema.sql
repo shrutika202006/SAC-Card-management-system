@@ -1,0 +1,4 @@
+-- Tables are created automatically by SQLAlchemy when app.py starts.
+-- For a college deployment, use reviewed migrations (e.g. Flask-Migrate)
+-- and an approved PostgreSQL database. Do not use production student data
+-- in a development database.

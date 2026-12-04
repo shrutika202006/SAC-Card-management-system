@@ -1,0 +1,25 @@
+<aside class="admin-sidebar" aria-label="Administration navigation">
+    <span class="admin-sidebar-title">Management</span>
+    <a href="{{ url_for('admin_dashboard' if logged_user.role == 'admin' else 'teacher_dashboard') }}"
+        {% if request.endpoint in ['admin_dashboard', 'teacher_dashboard'] %}class="active" aria-current="page"{% endif %}>Dashboard</a>
+    <a href="{{ url_for('admin_applications', status='all') }}"
+        {% if request.endpoint == 'admin_applications' and selected_status == 'all' %}class="active" aria-current="page"{% endif %}>Student Applications</a>
+    <a href="{{ url_for('admin_applications', status='pending') }}"
+        {% if request.endpoint == 'admin_applications' and selected_status == 'pending' %}class="active" aria-current="page"{% endif %}>Pending Applications</a>
+    <a href="{{ url_for('admin_applications', status='approved') }}"
+        {% if request.endpoint == 'admin_applications' and selected_status == 'approved' %}class="active" aria-current="page"{% endif %}>Approved Applications</a>
+    <a href="{{ url_for('admin_applications', status='rejected') }}"
+        {% if request.endpoint == 'admin_applications' and selected_status == 'rejected' %}class="active" aria-current="page"{% endif %}>Rejected Applications</a>
+    <a href="{{ url_for('admin_students') }}"
+        {% if request.endpoint in ['admin_students', 'admin_student_detail', 'admin_student_photo'] %}class="active" aria-current="page"{% endif %}>Student Records</a>
+    {% if logged_user.role == 'admin' %}
+    <a href="{{ url_for('admin_new_sac') }}"
+        {% if request.endpoint == 'admin_new_sac' %}class="active" aria-current="page"{% endif %}>Create New SAC Card</a>
+    <a href="{{ url_for('admin_deletion_history') }}"
+        {% if request.endpoint == 'admin_deletion_history' %}class="active" aria-current="page"{% endif %}>Deletion History</a>
+    {% endif %}
+    <a href="{{ url_for('change_password') }}"
+        {% if request.endpoint == 'change_password' %}class="active" aria-current="page"{% endif %}>Change Password</a>
+    <a href="{{ url_for('admin_subjects') }}">Subject Catalog</a>
+    <a href="{{ url_for('logout') }}">Logout</a>
+</aside>

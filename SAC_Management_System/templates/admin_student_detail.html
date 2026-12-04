@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Student Record | SAC Portal{% endblock %}
+{% block content %}
+<div class="admin-layout">
+    {% include "admin_sidebar.html" %}
+    <div class="admin-main">
+        <div class="page-heading">
+            <div>
+                <span class="eyebrow">STUDENT RECORD</span>
+                <h2>{{ student.name or student.user.username }}</h2>
+                <p>{{ student.user.email or 'Legacy account' }}</p>
+            </div>
+            <div class="actions-inline">
+                {% if logged_user.role == 'admin' %}
+                <a class="btn" href="{{ url_for('admin_new_sac', student_id=student.id) }}">＋ Create New SAC Card</a>
+                {% endif %}
+                <a class="btn secondary" href="{{ url_for('admin_students') }}">← Student Records</a>
+            </div>
+        </div>
+        <div class="detail-grid">
+            <section class="detail-card">
+                <h3>Personal Information</h3>
+                {% if student.photo_filename %}
+                <img class="detail-photo" src="{{ url_for('admin_student_photo', student_id=student.id) }}" alt="Student photograph">
+                {% endif %}
+                <dl class="detail-list">
+                    <dt>Full name</dt><dd>{{ student.name or '—' }}</dd>
+                    <dt>Email ID</dt><dd>{{ student.user.email or '—' }}</dd>
+                    <dt>विद्यार्थ्याचे पूर्ण नाव (मराठी)</dt><dd lang="mr">{{ student.devanagari_name or '—' }}</dd>
+                    <dt>आईचे नाव</dt><dd lang="mr">{{ student.mother_name or '—' }}</dd>
+                    <dt>वडिलांचे नाव</dt><dd lang="mr">{{ student.father_name or '—' }}</dd>
+                    <dt>Contact number</dt><dd>{{ student.mobile or '—' }}</dd>
+                    <dt>Parent contact</dt><dd>{{ student.parent_mobile or '—' }}</dd>
+                    <dt>Address</dt><dd>{{ student.address or '—' }}</dd>
+                    <dt>Roll number</dt><dd>{{ student.roll_no or '—' }}</dd>
+                    <dt>Aadhaar Card Number</dt><dd>{{ student.aadhaar_number|mask_aadhaar }}</dd>
+                    <dt>PRN</dt><dd>{{ student.prn or '—' }}</dd>
+                    <dt>Eligibility number</dt><dd>{{ student.eligibility_no or '—' }}</dd>
+                    <dt>ABC ID</dt><dd>{{ student.abc_id or '—' }}</dd>
+                </dl>
+            </section>
+            <section class="detail-card">
+                <h3>Academic Profile</h3>
+                <dl class="detail-list">
+                    <dt>Course / Faculty</dt><dd>{{ student.faculty or '—' }}</dd>
+                    <dt>Department / Class</dt><dd>{{ student.class_name or '—' }}</dd>
+                </dl>
+            </section>
+        </div>
+        <section class="card admin-card">
+            <h3>SAC Card Applications</h3>
+            {% if records %}
+            <div class="table-wrap">
+                <table class="admin-table">
+                    <thead>
+                        <tr><th>Card ID</th><th>Academic Year</th><th>Semester</th><th>Category</th><th>Application Date</th><th>Status</th><th>Action</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for record in records %}
+                        <tr>
+                            <td>SAC-{{ record.academic_year|replace('-', '') }}-{{ "%05d"|format(record.id) }}</td>
+                            <td>{{ record.academic_year }}</td>
+                            <td>{{ record.semester }}</td>
+                            <td>{{ record.category or '—' }}</td>
+                            <td>{{ record.created_at.strftime('%d %b %Y') if record.created_at else '—' }}</td>
+                            <td><span class="badge status-{{ record.status|lower|replace(' ', '-') }}">{{ status_labels.get(record.status, record.status) }}</span></td>
+                            <td><a href="{{ url_for('admin_application_detail', sac_id=record.id) }}">View Details</a></td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p>This student has not created a SAC application.</p>
+            {% endif %}
+        </section>
+    </div>
+</div>
+{% endblock %}

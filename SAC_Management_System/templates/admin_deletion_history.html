@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Student Deletion History | SAC Portal{% endblock %}
+{% block content %}
+<div class="admin-layout">
+    {% include "admin_sidebar.html" %}
+    <div class="admin-main">
+        <div class="page-heading">
+            <div>
+                <span class="eyebrow">ADMIN-ONLY AUDIT</span>
+                <h2>Student Deletion History</h2>
+                <p>Archived student profiles and the teacher action that removed them from active records.</p>
+            </div>
+        </div>
+        <section class="card admin-card">
+            <div class="table-wrap">
+                <table class="admin-table">
+                    <thead>
+                        <tr>
+                            <th>Deleted Student ID</th>
+                            <th>Student</th>
+                            <th>PRN</th>
+                            <th>Faculty / Class</th>
+                            <th>Deleted By</th>
+                            <th>Reason</th>
+                            <th>Deleted At</th>
+                            <th>Related Records Preserved</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for entry in pagination.items %}
+                        <tr>
+                            <td>{{ entry.student_id }}</td>
+                            <td>{{ entry.student_name }}<br><small>{{ entry.student_email or '—' }}</small></td>
+                            <td>{{ entry.student_prn or '—' }}</td>
+                            <td>{{ entry.faculty }} · {{ entry.class_name }}</td>
+                            <td>{{ entry.teacher_username }} (ID {{ entry.teacher_id }})</td>
+                            <td>{{ entry.deletion_reason }}{% if entry.deletion_note %}<br><small>{{ entry.deletion_note }}</small>{% endif %}</td>
+                            <td>{{ entry.deleted_at.strftime('%d %b %Y, %H:%M UTC') }}</td>
+                            <td>
+                                {{ entry.sac_record_count }} SAC application(s)
+                                {% if entry.sac_card_statuses %}<br><small>{{ entry.sac_card_statuses }}</small>{% endif %}
+                                <br><small>{{ entry.related_subject_count }} subject row(s); photo: {{ 'yes' if entry.had_photo else 'no' }}; signature: {{ 'yes' if entry.had_signature else 'no' }}</small>
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="8">No student profiles have been deleted from your assigned class.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% if pagination.pages > 1 %}
+            <nav class="pagination" aria-label="Deletion history pages">
+                {% if pagination.has_prev %}
+                <a href="{{ url_for('admin_deletion_history', page=pagination.prev_num) }}">← Previous</a>
+                {% else %}<span></span>{% endif %}
+                <span>Page {{ pagination.page }} of {{ pagination.pages }}</span>
+                {% if pagination.has_next %}
+                <a href="{{ url_for('admin_deletion_history', page=pagination.next_num) }}">Next →</a>
+                {% else %}<span></span>{% endif %}
+            </nav>
+            {% endif %}
+        </section>
+    </div>
+</div>
+{% endblock %}

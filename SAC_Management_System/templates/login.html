@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}{% if admin_mode %}Admin Login{% elif teacher_mode %}Teacher Login{% else %}Student Login{% endif %} | SAC Portal{% endblock %}
+{% block content %}
+<section class="form-card narrow">
+    <span class="eyebrow">{% if teacher_mode %}ADMINISTRATOR ACCESS{% else %}STUDENT ACCESS{% endif %}</span>
+    <h2>{% if admin_mode %}Admin sign in{% elif teacher_mode %}Teacher sign in{% else %}Student sign in{% endif %}</h2>
+    <form method="post">
+        <label>{% if admin_mode %}Admin Username{% elif teacher_mode %}Teacher Username{% else %}Email ID{% endif %}
+            <input {% if teacher_mode %}name="username" autocomplete="username"{% else %}type="text" name="email" inputmode="email" autocomplete="username" placeholder="Email ID (legacy username also accepted)"{% endif %} required>
+        </label>
+        <label>Password
+            <span class="password-input-wrap">
+                <input id="login-password" type="password" name="password" required autocomplete="current-password">
+                <button class="password-toggle" type="button" data-toggle-password="login-password"
+                    aria-pressed="false">Show</button>
+            </span>
+        </label>
+        <button class="btn full">Login</button>
+    </form>
+    {% if teacher_mode %}
+    <p class="muted">{% if admin_mode %}Administrator and teacher accounts use this protected staff sign-in.{% else %}Use your separate teacher account.{% endif %} <a href="{{ url_for('login') }}">Student login</a></p>
+    {% else %}
+    <p class="muted">New student? <a href="{{ url_for('register') }}">Create account</a></p>
+    <p class="muted">Administrator or teacher? <a href="{{ url_for('admin_login') }}">Use the staff login page</a></p>
+    {% endif %}
+</section>
+{% endblock %}

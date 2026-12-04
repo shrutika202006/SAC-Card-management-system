@@ -1,0 +1,715 @@
+document.addEventListener("DOMContentLoaded", () => {
+    const facultyClasses = {
+        "Home Science": ["FY Home Science", "SY Home Science", "TY Home Science"],
+        "B.A.": ["FYBA", "SYBA", "TYBA"],
+        "B.Com.": ["FYBCom", "SYBCom", "TYBCom"],
+        "BCA": ["FYBCA", "SYBCA", "TYBCA"],
+        "BCS / B.Sc. Computer Science": ["FYBCS", "SYBCS", "TYBCS", "Fourth Year BCS"],
+        "B.Sc.": ["FYBSc", "SYBSc", "TYBSc"],
+        "B.Voc.": ["FYBVoc", "SYBVoc", "TYBVoc"]
+    };
+    const facultySelect = document.querySelector("#faculty");
+    const classSelect = document.querySelector("#class_name");
+    if (facultySelect && classSelect) {
+        const updateClasses = () => {
+            const current = classSelect.dataset.currentClass || classSelect.value;
+            classSelect.replaceChildren();
+            const placeholder = document.createElement("option");
+            placeholder.value = "";
+            placeholder.textContent = "Choose class";
+            classSelect.appendChild(placeholder);
+            (facultyClasses[facultySelect.value] || []).forEach(value => {
+                const option = document.createElement("option");
+                option.value = value;
+                option.textContent = value;
+                option.selected = value === current;
+                classSelect.appendChild(option);
+            });
+        };
+        facultySelect.addEventListener("change", () => {
+            classSelect.dataset.currentClass = "";
+            updateClasses();
+        });
+        updateClasses();
+    }
+    const gradeConverter = document.querySelector("[data-grade-converter]");
+    if (gradeConverter) {
+        const modeInputs = gradeConverter.querySelectorAll('[name="conversion_type"]');
+        const conversionInputs = gradeConverter.querySelectorAll("[data-converter-input]");
+        const percentageInput = gradeConverter.querySelector('[name="percentage"]');
+        const legacyGradeInput = gradeConverter.querySelector('[name="cgpa_sgpa"]');
+        const convertButton = gradeConverter.querySelector("[data-convert-grade]");
+        const resultHeading = gradeConverter.querySelector("[data-converter-result-heading]");
+        const result = gradeConverter.querySelector("[data-converter-result]");
+        const modeError = gradeConverter.querySelector("[data-conversion-mode-error]");
+
+        const selectedMode = () => {
+            const selected = gradeConverter.querySelector('[name="conversion_type"]:checked');
+            return selected ? selected.value : "";
+        };
+        const clearInputError = input => {
+            input.setCustomValidity("");
+            input.removeAttribute("aria-invalid");
+            input.classList.remove("field-invalid");
+            const error = input.parentElement.querySelector("[data-converter-error]");
+            if (error) {
+                error.textContent = "";
+                error.hidden = true;
+            }
+        };
+        const updateMode = clearErrors => {
+            const mode = selectedMode();
+            conversionInputs.forEach(panel => {
+                panel.hidden = panel.dataset.converterInput !== mode;
+            });
+            if (mode) {
+                modeError.textContent = "";
+                modeError.hidden = true;
+            }
+            resultHeading.textContent = mode
+                ? `${mode.toUpperCase()} to Percentage Result`
+                : "Select SGPA or CGPA";
+            result.textContent = mode
+                ? `Enter ${mode.toUpperCase()} and click Convert.`
+                : "Choose a conversion type to begin.";
+            if (clearErrors) {
+                conversionInputs.forEach(panel => {
+                    const input = panel.querySelector("input");
+                    if (input) {
+                        clearInputError(input);
+                    }
+                });
+            }
+        };
+
+        modeInputs.forEach(input => {
+            input.addEventListener("change", () => updateMode(true));
+        });
+        conversionInputs.forEach(panel => {
+            const input = panel.querySelector("input");
+            if (input) {
+                input.addEventListener("input", () => clearInputError(input));
+            }
+        });
+        convertButton.addEventListener("click", () => {
+            const mode = selectedMode();
+            if (!mode) {
+                resultHeading.textContent = "Select SGPA or CGPA";
+                result.textContent = "Choose SGPA or CGPA before converting.";
+                modeError.textContent = "Select SGPA or CGPA before converting.";
+                modeError.hidden = false;
+                return;
+            }
+
+            const input = gradeConverter.querySelector(`#${mode}`);
+            const error = input.parentElement.querySelector("[data-converter-error]");
+            const value = input.value.trim();
+            const grade = Number(value);
+            let message = "";
+            if (!value) {
+                message = `Enter an ${mode.toUpperCase()} value.`;
+            } else if (!Number.isFinite(grade) || grade < 4 || grade > 10) {
+                message = `Enter a valid ${mode.toUpperCase()} between 4.00 and 10.00.`;
+            }
+
+            if (message) {
+                error.textContent = message;
+                error.hidden = false;
+                input.setAttribute("aria-invalid", "true");
+                input.setCustomValidity(message);
+                result.textContent = `${mode.toUpperCase()} percentage was not calculated.`;
+                input.focus();
+                return;
+            }
+
+            clearInputError(input);
+            const percentage = Math.max(0, Math.min(100, (grade - 0.75) * 10));
+            percentageInput.value = percentage.toFixed(2);
+            legacyGradeInput.value = value;
+            resultHeading.textContent = `${mode.toUpperCase()} to Percentage Result`;
+            result.textContent = `${percentage.toFixed(2)}%`;
+        });
+
+        updateMode(false);
+    }
+    const photoSlider = document.querySelector("[data-photo-slider]");
+    if (photoSlider) {
+        const slides = Array.from(photoSlider.querySelectorAll("[data-slide]"));
+        const dots = Array.from(photoSlider.querySelectorAll("[data-slide-to]"));
+        const previousButton = photoSlider.querySelector("[data-slide-previous]");
+        const nextButton = photoSlider.querySelector("[data-slide-next]");
+        const status = photoSlider.querySelector("[data-slide-status]");
+        const prefersReducedMotion = window.matchMedia(
+            "(prefers-reduced-motion: reduce)"
+        ).matches;
+        let currentIndex = Math.max(
+            0,
+            slides.findIndex(slide => slide.classList.contains("is-active"))
+        );
+        let slideshowTimer = 0;
+
+        const showSlide = (index, announce = false) => {
+            currentIndex = (index + slides.length) % slides.length;
+            slides.forEach((slide, slideIndex) => {
+                const isActive = slideIndex === currentIndex;
+                slide.classList.toggle("is-active", isActive);
+                slide.setAttribute("aria-hidden", String(!isActive));
+                slide.setAttribute(
+                    "aria-label",
+                    `${slideIndex + 1} of ${slides.length}: ${slide.dataset.caption}`
+                );
+            });
+            dots.forEach((dot, dotIndex) => {
+                const isCurrent = dotIndex === currentIndex;
+                dot.classList.toggle("is-current", isCurrent);
+                if (isCurrent) {
+                    dot.setAttribute("aria-current", "true");
+                } else {
+                    dot.removeAttribute("aria-current");
+                }
+            });
+            if (announce && status) {
+                status.textContent =
+                    `Campus photo ${currentIndex + 1} of ${slides.length}: ` +
+                    slides[currentIndex].dataset.caption;
+            }
+        };
+        const pauseSlideshow = () => {
+            window.clearInterval(slideshowTimer);
+            slideshowTimer = 0;
+        };
+        const startSlideshow = () => {
+            if (
+                prefersReducedMotion ||
+                slideshowTimer ||
+                document.hidden ||
+                photoSlider.matches(":hover") ||
+                photoSlider.matches(":focus-within") ||
+                slides.length < 2
+            ) {
+                return;
+            }
+            slideshowTimer = window.setInterval(() => {
+                showSlide(currentIndex + 1);
+            }, 4000);
+        };
+        const showManually = index => {
+            showSlide(index, true);
+            pauseSlideshow();
+            startSlideshow();
+        };
+
+        previousButton.addEventListener("click", () => {
+            showManually(currentIndex - 1);
+        });
+        nextButton.addEventListener("click", () => {
+            showManually(currentIndex + 1);
+        });
+        dots.forEach(dot => {
+            dot.addEventListener("click", () => {
+                showManually(Number(dot.dataset.slideTo));
+            });
+        });
+        photoSlider.addEventListener("mouseenter", pauseSlideshow);
+        photoSlider.addEventListener("mouseleave", startSlideshow);
+        photoSlider.addEventListener("focusin", pauseSlideshow);
+        photoSlider.addEventListener("focusout", event => {
+            if (!photoSlider.contains(event.relatedTarget)) {
+                startSlideshow();
+            }
+        });
+        document.addEventListener("visibilitychange", () => {
+            if (document.hidden) {
+                pauseSlideshow();
+            } else {
+                startSlideshow();
+            }
+        });
+        showSlide(currentIndex);
+        startSlideshow();
+    }
+    const toggle = document.querySelector(".menu-toggle");
+    const nav = document.querySelector(".nav");
+
+    if (toggle && nav) {
+        toggle.addEventListener("click", () => {
+            const isOpen = nav.classList.toggle("open");
+            toggle.setAttribute("aria-expanded", String(isOpen));
+            toggle.setAttribute("aria-label", isOpen ? "Close navigation" : "Open navigation");
+        });
+        nav.querySelectorAll("a").forEach(link => {
+            link.addEventListener("click", () => {
+                if (nav.classList.contains("open")) {
+                    nav.classList.remove("open");
+                    toggle.setAttribute("aria-expanded", "false");
+                    toggle.setAttribute("aria-label", "Open navigation");
+                }
+            });
+        });
+    }
+
+    document.querySelectorAll(".alert").forEach(message => {
+        const isUrgent = message.classList.contains("error") ||
+            message.classList.contains("warning");
+        message.setAttribute("role", isUrgent ? "alert" : "status");
+        message.setAttribute("aria-live", isUrgent ? "assertive" : "polite");
+
+        const closeButton = document.createElement("button");
+        closeButton.type = "button";
+        closeButton.className = "toast-close";
+        closeButton.setAttribute("aria-label", "Dismiss notification");
+        closeButton.textContent = "×";
+        message.appendChild(closeButton);
+
+        let dismissTimer = 0;
+        const dismiss = () => {
+            window.clearTimeout(dismissTimer);
+            message.classList.add("is-dismissing");
+            window.setTimeout(() => message.remove(), 220);
+        };
+        const scheduleDismiss = () => {
+            if (
+                !message.classList.contains("success") &&
+                !message.classList.contains("info")
+            ) {
+                return;
+            }
+            window.clearTimeout(dismissTimer);
+            dismissTimer = window.setTimeout(dismiss, 6500);
+        };
+        closeButton.addEventListener("click", dismiss);
+        message.addEventListener("mouseenter", () => {
+            window.clearTimeout(dismissTimer);
+        });
+        message.addEventListener("mouseleave", scheduleDismiss);
+        message.addEventListener("focusin", () => {
+            window.clearTimeout(dismissTimer);
+        });
+        message.addEventListener("focusout", event => {
+            if (!message.contains(event.relatedTarget)) {
+                scheduleDismiss();
+            }
+        });
+        scheduleDismiss();
+    });
+
+    document.querySelectorAll("[data-loading-link]").forEach(link => {
+        link.addEventListener("click", () => {
+            if (link.classList.contains("is-loading")) {
+                return;
+            }
+            link.classList.add("is-loading");
+            link.setAttribute("aria-busy", "true");
+            window.setTimeout(() => {
+                link.classList.remove("is-loading");
+                link.removeAttribute("aria-busy");
+            }, 15000);
+        });
+    });
+
+    const scrollToTop = document.querySelector(".scroll-to-top");
+    if (scrollToTop) {
+        const updateScrollButton = () => {
+            scrollToTop.classList.toggle("visible", window.scrollY > 420);
+        };
+        window.addEventListener("scroll", updateScrollButton, { passive: true });
+        updateScrollButton();
+        scrollToTop.addEventListener("click", () => {
+            window.scrollTo({
+                top: 0,
+                behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+                    ? "auto"
+                    : "smooth"
+            });
+        });
+    }
+
+    const homeNav = document.querySelector("[data-home-nav]");
+    if (homeNav) {
+        const sectionLinks = Array.from(
+            homeNav.querySelectorAll("[data-section-link]")
+        );
+        const sections = Array.from(
+            document.querySelectorAll("[data-scroll-section]")
+        );
+        let pendingScrollUpdate = false;
+        const updateNavOnScroll = () => {
+            if (pendingScrollUpdate) {
+                return;
+            }
+            pendingScrollUpdate = true;
+            window.requestAnimationFrame(() => {
+                homeNav.classList.toggle("is-scrolled", window.scrollY > 24);
+                pendingScrollUpdate = false;
+            });
+        };
+        window.addEventListener("scroll", updateNavOnScroll, { passive: true });
+        updateNavOnScroll();
+
+        if (sections.length && "IntersectionObserver" in window) {
+            const activeSections = new Set();
+            const updateActiveLink = () => {
+                const referenceY = window.innerHeight * 0.3;
+                const candidates = activeSections.size
+                    ? Array.from(activeSections)
+                    : sections;
+                const activeSection = candidates.sort(
+                    (left, right) =>
+                        Math.abs(left.getBoundingClientRect().top - referenceY) -
+                        Math.abs(right.getBoundingClientRect().top - referenceY)
+                )[0];
+                const activeLinkId = activeSection.id === "portal-features"
+                    ? "about-sac"
+                    : activeSection.id;
+                sectionLinks.forEach(link => {
+                    const isActive = link.dataset.sectionLink === activeLinkId;
+                    link.classList.toggle("active", isActive);
+                    if (isActive) {
+                        link.setAttribute("aria-current", "page");
+                    } else {
+                        link.removeAttribute("aria-current");
+                    }
+                });
+            };
+            const sectionObserver = new IntersectionObserver(entries => {
+                entries.forEach(entry => {
+                    if (entry.isIntersecting) {
+                        activeSections.add(entry.target);
+                    } else {
+                        activeSections.delete(entry.target);
+                    }
+                });
+                updateActiveLink();
+            }, { rootMargin: "-30% 0px -60% 0px", threshold: 0 });
+            sections.forEach(section => sectionObserver.observe(section));
+        }
+    }
+
+    const counters = document.querySelectorAll("[data-count-up], .stat-value");
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const revealElements = document.querySelectorAll("[data-reveal]");
+    if (revealElements.length && !reducedMotion && "IntersectionObserver" in window) {
+        document.documentElement.classList.add("has-scroll-reveal");
+        const revealObserver = new IntersectionObserver((entries, observer) => {
+            entries.forEach(entry => {
+                if (!entry.isIntersecting) {
+                    return;
+                }
+                entry.target.classList.add("is-visible");
+                observer.unobserve(entry.target);
+            });
+        }, { threshold: 0.12, rootMargin: "0px 0px -32px 0px" });
+        revealElements.forEach(element => revealObserver.observe(element));
+    }
+
+    if (counters.length && !reducedMotion && "IntersectionObserver" in window) {
+        const counterObserver = new IntersectionObserver(entries => {
+            entries.forEach(entry => {
+                if (!entry.isIntersecting) {
+                    return;
+                }
+                const element = entry.target;
+                const rawTarget = element.dataset.countUp || element.textContent.trim();
+                const target = Number(rawTarget.replace(/,/g, ""));
+                if (!Number.isFinite(target)) {
+                    counterObserver.unobserve(element);
+                    return;
+                }
+                const startTime = performance.now();
+                const duration = 850;
+                const formatter = new Intl.NumberFormat();
+                const animate = now => {
+                    const progress = Math.min((now - startTime) / duration, 1);
+                    const eased = 1 - Math.pow(1 - progress, 3);
+                    element.textContent = formatter.format(Math.round(target * eased));
+                    if (progress < 1) {
+                        window.requestAnimationFrame(animate);
+                    } else {
+                        element.textContent = formatter.format(target);
+                    }
+                };
+                window.requestAnimationFrame(animate);
+                counterObserver.unobserve(element);
+            });
+        }, { threshold: 0.35 });
+        counters.forEach(counter => counterObserver.observe(counter));
+    }
+
+    const registrationForm = document.querySelector(".registration-form");
+    if (registrationForm) {
+        const password = registrationForm.querySelector('[name="password"]');
+        const confirmation = registrationForm.querySelector('[name="confirm_password"]');
+        const validateConfirmation = () => {
+            confirmation.setCustomValidity(
+                password.value === confirmation.value ? "" : "The passwords do not match."
+            );
+        };
+        password.addEventListener("input", validateConfirmation);
+        confirmation.addEventListener("input", validateConfirmation);
+    }
+
+    document.querySelectorAll("form").forEach(form => {
+        form.querySelectorAll("[required], [data-required-if]").forEach(input => {
+            const clearMessage = () => {
+                input.setCustomValidity("");
+                if (input.checkValidity()) {
+                    input.classList.remove("field-invalid");
+                    input.removeAttribute("aria-invalid");
+                }
+            };
+            input.addEventListener("invalid", () => {
+                input.setCustomValidity(
+                    input.dataset.requiredMessage || "Please complete this required field."
+                );
+                input.classList.add("field-invalid");
+                input.setAttribute("aria-invalid", "true");
+            });
+            input.addEventListener("input", clearMessage);
+            input.addEventListener("change", clearMessage);
+        });
+
+        form.querySelectorAll("[data-required-if]").forEach(input => {
+            const [controllerName, expectedValue] = input.dataset.requiredIf.split("=");
+            const controller = form.elements[controllerName];
+            if (!controller) {
+                return;
+            }
+            const updateRequired = () => {
+                input.required = controller.value === expectedValue;
+                if (!input.required) {
+                    input.setCustomValidity("");
+                    input.classList.remove("field-invalid");
+                    input.removeAttribute("aria-invalid");
+                }
+            };
+            controller.addEventListener("change", updateRequired);
+            updateRequired();
+        });
+    });
+
+    document.querySelectorAll("[data-toggle-password]").forEach(button => {
+        const input = document.getElementById(button.dataset.togglePassword);
+        if (!input) {
+            return;
+        }
+        button.addEventListener("click", () => {
+            const showPassword = input.type === "password";
+            input.type = showPassword ? "text" : "password";
+            button.textContent = showPassword ? "Hide" : "Show";
+            button.setAttribute("aria-pressed", String(showPassword));
+        });
+    });
+
+    document.querySelectorAll("form[data-confirm]").forEach(form => {
+        form.addEventListener("submit", event => {
+            if (!window.confirm(form.dataset.confirm)) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+            }
+        });
+    });
+
+    document.querySelectorAll("[data-deletion-reason]").forEach(select => {
+        const note = select.form.querySelector("[data-deletion-note]");
+        const noteWrapper = note ? note.closest(".other-deletion-note") : null;
+        if (!note || !noteWrapper) {
+            return;
+        }
+        const updateOtherReason = () => {
+            const isOther = select.value === "Other";
+            noteWrapper.hidden = !isOther;
+            note.required = isOther;
+        };
+        select.addEventListener("change", updateOtherReason);
+        updateOtherReason();
+    });
+
+    document.querySelectorAll(".upload-card").forEach(card => {
+        const input = card.querySelector('input[type="file"]');
+        const preview = card.querySelector(".image-preview");
+        const removeCheckbox = card.querySelector('input[type="checkbox"]');
+        const clearButton = card.querySelector("[data-clear-upload]");
+        const savedImage = preview ? preview.querySelector("img") : null;
+        const savedSrc = savedImage ? savedImage.src : "";
+        const savedAlt = savedImage ? savedImage.alt : "";
+        let objectUrl = "";
+
+        if (!input || !preview) {
+            return;
+        }
+
+        const renderSavedOrPlaceholder = () => {
+            preview.replaceChildren();
+            if (savedSrc && !(removeCheckbox && removeCheckbox.checked)) {
+                const image = document.createElement("img");
+                image.src = savedSrc;
+                image.alt = savedAlt;
+                preview.appendChild(image);
+            } else {
+                const placeholder = document.createElement("span");
+                placeholder.className = "upload-placeholder";
+                placeholder.textContent = "No image selected";
+                preview.appendChild(placeholder);
+            }
+        };
+
+        const clearObjectUrl = () => {
+            if (objectUrl) {
+                URL.revokeObjectURL(objectUrl);
+                objectUrl = "";
+            }
+        };
+
+        input.addEventListener("change", () => {
+            const file = input.files[0];
+            if (!file) {
+                renderSavedOrPlaceholder();
+                return;
+            }
+
+            const extension = file.name.split(".").pop().toLowerCase();
+            if (!["jpg", "jpeg", "png"].includes(extension) || file.size > 5 * 1024 * 1024) {
+                input.setCustomValidity("Choose a JPG or PNG image no larger than 5 MB.");
+                input.reportValidity();
+                input.value = "";
+                input.setCustomValidity("");
+                return;
+            }
+
+            clearObjectUrl();
+            objectUrl = URL.createObjectURL(file);
+            if (removeCheckbox) {
+                removeCheckbox.checked = false;
+            }
+            const image = document.createElement("img");
+            image.src = objectUrl;
+            image.alt = input.name === "student_photo" ? "Student photo preview" : "Student signature preview";
+            preview.replaceChildren(image);
+        });
+
+        if (removeCheckbox) {
+            removeCheckbox.addEventListener("change", () => {
+                if (removeCheckbox.checked) {
+                    input.value = "";
+                    clearObjectUrl();
+                    renderSavedOrPlaceholder();
+                } else {
+                    renderSavedOrPlaceholder();
+                }
+            });
+        }
+
+        if (clearButton) {
+            clearButton.addEventListener("click", () => {
+                input.value = "";
+                clearObjectUrl();
+                renderSavedOrPlaceholder();
+            });
+        }
+    });
+
+    document.querySelectorAll("form").forEach(form => {
+        form.addEventListener("submit", () => {
+            const btn = form.querySelector(
+                'button[type="submit"], button:not([type])'
+            );
+
+            if (btn && !btn.dataset.keepLabel) {
+                btn.dataset.keepLabel = "1";
+                btn.dataset.original = btn.textContent;
+                btn.textContent = "Saving…";
+                btn.classList.add("is-submitting");
+                btn.setAttribute("aria-busy", "true");
+            }
+        });
+    });
+
+    const statusBadges = document.querySelectorAll("[data-status-url]");
+    const refreshStatuses = () => {
+        statusBadges.forEach(async badge => {
+            badge.setAttribute("aria-busy", "true");
+            try {
+                const response = await fetch(badge.dataset.statusUrl, {
+                    headers: { "Accept": "application/json" }
+                });
+                if (!response.ok) {
+                    throw new Error(`Status request failed: ${response.status}`);
+                }
+                const status = await response.json();
+                badge.textContent = status.label;
+                badge.classList.forEach(className => {
+                    if (className.startsWith("status-")) {
+                        badge.classList.remove(className);
+                    }
+                });
+                badge.classList.add(
+                    `status-${status.status.toLowerCase().replace(/\s+/g, "-")}`
+                );
+                const note = badge.parentElement.querySelector("[data-status-note]");
+                if (note) {
+                    note.classList.remove("approved-note", "rejected-note");
+                    const dateDetails = [];
+                    if (status.submitted_at) {
+                        dateDetails.push(`Application submitted: ${status.submitted_at}.`);
+                    }
+                    if (["Submitted", "Under Verification"].includes(status.status)) {
+                        note.textContent = [
+                            "Your SAC Card Application is Pending Approval.",
+                            ...dateDetails
+                        ].join(" ");
+                    } else if (status.status === "Approved") {
+                        if (status.approved_at) {
+                            dateDetails.push(`Approved: ${status.approved_at}.`);
+                        }
+                        note.textContent = [
+                            "Your SAC Card is Approved.",
+                            ...dateDetails
+                        ].join(" ");
+                        note.classList.add("approved-note");
+                    } else if (status.status === "Rejected") {
+                        const reviewer = status.rejected_by ? ` by ${status.rejected_by}` : "";
+                        const rejectedAt = status.rejected_at ? ` on ${status.rejected_at}` : "";
+                        note.textContent = [
+                            `Rejected${rejectedAt}${reviewer}.`,
+                            status.remarks || "Please review your application.",
+                            "Correct and resubmit your application.",
+                            ...dateDetails
+                        ].join(" ");
+                        note.classList.add("rejected-note");
+                    } else if (status.status === "Correction Required") {
+                        note.textContent = [
+                            status.remarks || "Corrections are required.",
+                            "Update and resubmit your application.",
+                            ...dateDetails
+                        ].join(" ");
+                        note.classList.add("rejected-note");
+                    }
+                }
+                const row = badge.closest("tr");
+                const actions = row && row.querySelector("[data-download-url]");
+                if (actions && status.status === "Approved" &&
+                    !actions.querySelector("[data-approved-card]")) {
+                    const downloadLink = document.createElement("a");
+                    downloadLink.href = actions.dataset.downloadUrl;
+                    downloadLink.dataset.approvedCard = "";
+                    downloadLink.textContent = "Download / Print";
+                    actions.appendChild(downloadLink);
+                } else if (actions && status.status !== "Approved") {
+                    const downloadLink = actions.querySelector("[data-approved-card]");
+                    if (downloadLink) {
+                        downloadLink.remove();
+                    }
+                }
+            } catch (error) {
+                console.warn("Could not refresh SAC application status.", error);
+            } finally {
+                badge.removeAttribute("aria-busy");
+            }
+        });
+    };
+
+    if (statusBadges.length) {
+        refreshStatuses();
+        window.setInterval(refreshStatuses, 30000);
+    }
+});

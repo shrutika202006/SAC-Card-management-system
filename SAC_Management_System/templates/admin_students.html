@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Student Records | SAC Portal{% endblock %}
+{% block content %}
+<div class="admin-layout">
+    {% include "admin_sidebar.html" %}
+    <div class="admin-main">
+        <div class="page-heading">
+            <div>
+                <span class="eyebrow">REGISTERED STUDENTS</span>
+                <h2>Student Records</h2>
+                <p>Student profiles and their latest SAC application.</p>
+            </div>
+        </div>
+        <section class="card">
+            <form class="search-form" method="get" action="{{ url_for('admin_students') }}">
+                <input type="search" name="q" value="{{ search }}" placeholder="Search name, email or course"
+                    aria-label="Search student records">
+                <button class="btn" type="submit">Search</button>
+            </form>
+            <div class="table-wrap">
+                <table class="admin-table">
+                    <thead>
+                        <tr>
+                            <th>Sr. No.</th>
+                            <th>Student Name</th>
+                            <th>Email ID</th>
+                            <th>Course</th>
+                            <th>SAC Applications</th>
+                            <th>Latest Status</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for student in pagination.items %}
+                        {% set latest = latest_records.get(student.id) %}
+                        <tr>
+                            <td>{{ pagination.first + loop.index0 }}</td>
+                            <td>{{ student.name or student.user.username }}</td>
+                            <td>{{ student.user.email or '—' }}</td>
+                            <td>{{ student.faculty or '—' }}{% if student.class_name %} · {{ student.class_name }}{% endif %}</td>
+                            <td>{{ record_counts.get(student.id, 0) }}</td>
+                            <td>
+                                {% if latest %}
+                                <span class="badge status-{{ latest.status|lower|replace(' ', '-') }}">
+                                    {{ status_labels.get(latest.status, latest.status) }}
+                                </span>
+                                {% else %}
+                                <span class="badge status-draft">No application</span>
+                                {% endif %}
+                            </td>
+                            <td><a href="{{ url_for('admin_student_detail', student_id=student.id) }}">View Details</a></td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="7">No registered students match this search.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% if pagination.pages > 1 %}
+            <nav class="pagination" aria-label="Student record pages">
+                {% if pagination.has_prev %}
+                <a href="{{ url_for('admin_students', q=search, page=pagination.prev_num) }}">← Previous</a>
+                {% else %}<span></span>{% endif %}
+                <span>Page {{ pagination.page }} of {{ pagination.pages }}</span>
+                {% if pagination.has_next %}
+                <a href="{{ url_for('admin_students', q=search, page=pagination.next_num) }}">Next →</a>
+                {% else %}<span></span>{% endif %}
+            </nav>
+            {% endif %}
+        </section>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,168 @@
+{% extends "base.html" %}
+{% block title %}Home | SAC Management System{% endblock %}
+{% block content %}
+<section class="hero-home" id="home-top" data-scroll-section aria-labelledby="home-title">
+    <div class="hero-copy">
+        <p class="hero-welcome">Welcome to</p>
+        <h2 id="home-title">SAC Management System</h2>
+        <p class="hero-tagline">Empowering Students Through Activities, Innovation and Leadership</p>
+        <div class="actions hero-actions">
+            <a class="btn hero-primary" href="{{ url_for('register') }}">Student Registration</a>
+            <a class="btn hero-outline" href="{{ url_for('login') }}">Student Login</a>
+            <a class="btn hero-outline" href="{{ url_for('teacher_login') }}">Teacher Login</a>
+            <a class="btn hero-text-link" href="#about-sac">Explore SAC <span aria-hidden="true">↓</span></a>
+        </div>
+    </div>
+    <div class="hero-visual hero-slider" data-photo-slider role="region"
+        aria-roledescription="carousel" aria-label="College campus photographs">
+        <figure class="hero-slide is-active" data-slide
+            data-caption="Appasaheb Pawar Research Institute"
+            role="group" aria-roledescription="slide" aria-label="1 of 5" aria-hidden="false">
+            <img src="{{ url_for('static', filename='images/appasaheb-pawar-research-institute.jpg') }}"
+                alt="Appasaheb Pawar Research Institute campus building" width="847" height="768"
+                fetchpriority="high" loading="eager" decoding="async">
+        </figure>
+        <figure class="hero-slide" data-slide data-caption="College arched building"
+            role="group" aria-roledescription="slide" aria-label="2 of 5" aria-hidden="true">
+            <img src="{{ url_for('static', filename='images/college-arched-building.jpg') }}"
+                alt="Arched college building surrounded by trees" width="1167" height="768"
+                loading="eager" decoding="async">
+        </figure>
+        <figure class="hero-slide" data-slide data-caption="Appasaheb Pawar Auditorium"
+            role="group" aria-roledescription="slide" aria-label="3 of 5" aria-hidden="true">
+            <img src="{{ url_for('static', filename='images/college-auditorium-1.jpg') }}"
+                alt="Appasaheb Pawar Auditorium" width="1366" height="768"
+                loading="eager" decoding="async">
+        </figure>
+        <figure class="hero-slide" data-slide data-caption="College campus building"
+            role="group" aria-roledescription="slide" aria-label="4 of 5" aria-hidden="true">
+            <img src="{{ url_for('static', filename='images/college-campus-building.jpg') }}"
+                alt="College campus building and landscaped grounds" width="1329" height="768"
+                loading="eager" decoding="async">
+        </figure>
+        <figure class="hero-slide" data-slide data-caption="College main building"
+            role="group" aria-roledescription="slide" aria-label="5 of 5" aria-hidden="true">
+            <img src="{{ url_for('static', filename='images/college-main-building.jpg') }}"
+                alt="College main building framed by campus trees" width="1028" height="768"
+                loading="eager" decoding="async">
+        </figure>
+        <span class="hero-orbit" aria-hidden="true"></span>
+        <button class="slider-control slider-previous" type="button"
+            data-slide-previous aria-label="Previous campus photo">
+            <span aria-hidden="true">&lsaquo;</span>
+        </button>
+        <button class="slider-control slider-next" type="button"
+            data-slide-next aria-label="Next campus photo">
+            <span aria-hidden="true">&rsaquo;</span>
+        </button>
+        <div class="slider-dots" role="group" aria-label="Choose a campus photo">
+            <button type="button" class="slider-dot is-current" data-slide-to="0"
+                aria-label="Show campus photo 1" aria-current="true"></button>
+            <button type="button" class="slider-dot" data-slide-to="1"
+                aria-label="Show campus photo 2"></button>
+            <button type="button" class="slider-dot" data-slide-to="2"
+                aria-label="Show campus photo 3"></button>
+            <button type="button" class="slider-dot" data-slide-to="3"
+                aria-label="Show campus photo 4"></button>
+            <button type="button" class="slider-dot" data-slide-to="4"
+                aria-label="Show campus photo 5"></button>
+        </div>
+        <p class="visually-hidden" data-slide-status aria-live="polite" aria-atomic="true">
+            Campus photo 1 of 5: Appasaheb Pawar Research Institute
+        </p>
+    </div>
+</section>
+
+<section class="home-section feature-strip" aria-label="SAC portal highlights" data-reveal>
+    <div class="home-feature-chip"><span aria-hidden="true">▣</span> Student Academic Card</div>
+    <div class="home-feature-chip"><span aria-hidden="true">◎</span> Faculty-wise Management</div>
+    <div class="home-feature-chip"><span aria-hidden="true">✓</span> Secure Class Access</div>
+    <div class="home-feature-chip"><span aria-hidden="true">↗</span> Track Your Application</div>
+    <div class="home-feature-chip"><span aria-hidden="true">↓</span> Download SAC PDF</div>
+</section>
+
+<section class="home-section about-section" id="about-sac" data-scroll-section
+    aria-labelledby="about-title" data-reveal>
+    <div class="section-intro">
+        <span class="eyebrow">YOUR ACADEMIC INFORMATION, ORGANIZED</span>
+        <h2 id="about-title">About Student Academic Card (SAC)</h2>
+        <p>The Student Academic Card (SAC) Management System is designed to help students manage their academic information, submit SAC card applications, track application approval status, and download their academic cards easily.</p>
+        <p>The system provides a convenient and organized platform for students, teachers, and administrators to manage student academic card records.</p>
+        <a class="btn home-secondary" href="#portal-features">Explore SAC <span aria-hidden="true">→</span></a>
+    </div>
+    <section class="home-stats" aria-label="Live college portal statistics">
+        <article class="home-stat-card">
+            <span class="home-stat-icon" aria-hidden="true">♙</span>
+            <strong data-count-up="{{ home_stats.students }}">{{ home_stats.students }}</strong>
+            <span>Total Registered Students</span>
+        </article>
+        <article class="home-stat-card">
+            <span class="home-stat-icon" aria-hidden="true">▤</span>
+            <strong data-count-up="{{ home_stats.applications }}">{{ home_stats.applications }}</strong>
+            <span>Total SAC Applications</span>
+        </article>
+        <article class="home-stat-card">
+            <span class="home-stat-icon" aria-hidden="true">✓</span>
+            <strong data-count-up="{{ home_stats.approved }}">{{ home_stats.approved }}</strong>
+            <span>Approved Applications</span>
+        </article>
+        <article class="home-stat-card">
+            <span class="home-stat-icon" aria-hidden="true">◷</span>
+            <strong data-count-up="{{ home_stats.pending }}">{{ home_stats.pending }}</strong>
+            <span>Pending Applications</span>
+        </article>
+        <article class="home-stat-card">
+            <span class="home-stat-icon" aria-hidden="true">✦</span>
+            <strong data-count-up="{{ home_stats.faculties }}">{{ home_stats.faculties }}</strong>
+            <span>Total Faculties</span>
+        </article>
+    </section>
+</section>
+
+<section class="home-section portal-features" id="portal-features" data-scroll-section
+    aria-labelledby="features-title" data-reveal>
+    <div class="section-heading home-section-heading">
+        <div>
+            <span class="eyebrow">A SIMPLE, CONNECTED WORKFLOW</span>
+            <h2 id="features-title">Everything you need for your SAC</h2>
+        </div>
+        <p>One secure portal for student applications and college review.</p>
+    </div>
+    <div class="home-feature-grid">
+        <a class="home-feature-card" href="{{ url_for('register') }}">
+            <span class="feature-icon" aria-hidden="true">♙</span>
+            <h3>Student Registration</h3>
+            <p>Create your student account and complete your academic profile.</p>
+            <span class="feature-link">Get started <span aria-hidden="true">→</span></span>
+        </a>
+        <a class="home-feature-card" href="{{ url_for('login') }}">
+            <span class="feature-icon" aria-hidden="true">▣</span>
+            <h3>Student Academic Card</h3>
+            <p>Prepare semester-wise SAC applications using your saved details.</p>
+            <span class="feature-link">Student login <span aria-hidden="true">→</span></span>
+        </a>
+        <article class="home-feature-card">
+            <span class="feature-icon" aria-hidden="true">✦</span>
+            <h3>Faculty-Wise Management</h3>
+            <p>Keep academic records organized by each student's faculty and course.</p>
+        </article>
+        <article class="home-feature-card">
+            <span class="feature-icon" aria-hidden="true">⌂</span>
+            <h3>Class-Wise Access</h3>
+            <p>Provide teachers and administrators access to their assigned classes.</p>
+        </article>
+        <a class="home-feature-card" href="{{ url_for('teacher_login') }}">
+            <span class="feature-icon" aria-hidden="true">✓</span>
+            <h3>Application Approval</h3>
+            <p>Support a clear teacher review and administrator approval process.</p>
+            <span class="feature-link">Staff login <span aria-hidden="true">→</span></span>
+        </a>
+        <a class="home-feature-card" href="{{ url_for('login') }}">
+            <span class="feature-icon" aria-hidden="true">↓</span>
+            <h3>SAC Card PDF Download</h3>
+            <p>Access your SAC card PDF after the required approval is complete.</p>
+            <span class="feature-link">Student login <span aria-hidden="true">→</span></span>
+        </a>
+    </div>
+</section>
+{% endblock %}

@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Student Registration | SAC Portal{% endblock %}
+{% block content %}
+<section class="form-card narrow">
+    <span class="eyebrow">STUDENT ACCESS</span>
+    <h2>Student Registration</h2>
+    <form method="post" class="registration-form">
+        <label>Student Full Name
+            <input name="name" autocomplete="name" maxlength="150" required>
+        </label>
+        <label>Email ID
+            <input type="email" name="email" autocomplete="email" maxlength="254" required>
+        </label>
+        <label>Password (minimum 8 characters)
+            <input type="password" name="password" minlength="8" autocomplete="new-password" required>
+        </label>
+        <label>Confirm Password
+            <input type="password" name="confirm_password" minlength="8" autocomplete="new-password" required>
+        </label>
+        <button class="btn full">Create account</button>
+    </form>
+    <p class="muted">Already registered? <a href="{{ url_for('login') }}">Student login</a></p>
+</section>
+{% endblock %}

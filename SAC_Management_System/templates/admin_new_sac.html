@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Create New SAC Card | SAC Portal{% endblock %}
+{% block content %}
+<div class="admin-layout">
+    {% include "admin_sidebar.html" %}
+    <div class="admin-main">
+        <div class="page-heading">
+            <div>
+                <span class="eyebrow">SEMESTER-WISE RECORD</span>
+                <h2>Create New SAC Card</h2>
+                <p>Each card is a separate record. Existing semester cards will remain unchanged.</p>
+            </div>
+            <a class="btn secondary" href="{{ url_for('admin_applications') }}">← Applications</a>
+        </div>
+        <section class="form-card narrow">
+            {% if field_errors.get('card') %}
+            <p class="field-error" role="alert">
+                {{ field_errors.card }}
+                {% if existing_record %}
+                <a href="{{ url_for('admin_application_detail', sac_id=existing_record.id) }}">
+                    View existing card SAC-{{ existing_record.academic_year|replace('-', '') }}-{{ "%05d"|format(existing_record.id) }}
+                </a>
+                {% endif %}
+            </p>
+            {% endif %}
+            {% if field_errors.get('form') %}
+            <p class="field-error" role="alert">{{ field_errors.form }}</p>
+            {% endif %}
+            {% if students %}
+            <form method="post" action="{{ url_for('admin_new_sac') }}">
+                <label for="student_id">Student *
+                    <select id="student_id" name="student_id" required
+                        {% if field_errors.get('student_id') %}class="field-invalid" aria-invalid="true" aria-describedby="student-error"{% endif %}>
+                        <option value="">Choose student</option>
+                        {% for student in students %}
+                        <option value="{{ student.id }}"
+                            {{ "selected" if form_values.get('student_id') == student.id|string else "" }}>
+                            {{ student.name or student.user.username }} · {{ student.class_name or 'Class not set' }}
+                        </option>
+                        {% endfor %}
+                    </select>
+                    {% if field_errors.get('student_id') %}<small id="student-error" class="field-error" role="alert">{{ field_errors.student_id }}</small>{% endif %}
+                </label>
+                <label for="academic_year">Academic year *
+                    <input id="academic_year" name="academic_year" list="academic-year-options" maxlength="20"
+                        value="{{ form_values.get('academic_year', '') }}" required
+                        {% if assigned_year %}readonly{% endif %}
+                        {% if field_errors.get('academic_year') %}class="field-invalid" aria-invalid="true" aria-describedby="academic-year-error"{% endif %}>
+                    <datalist id="academic-year-options">
+                        {% for year in academic_year_options %}
+                        <option value="{{ year }}"></option>
+                        {% endfor %}
+                    </datalist>
+                    {% if field_errors.get('academic_year') %}<small id="academic-year-error" class="field-error" role="alert">{{ field_errors.academic_year }}</small>{% endif %}
+                </label>
+                <label for="semester">Semester *
+                    <select id="semester" name="semester" required
+                        {% if field_errors.get('semester') %}class="field-invalid" aria-invalid="true" aria-describedby="semester-error"{% endif %}>
+                        <option value="">Choose semester</option>
+                        {% for semester in semesters %}
+                        <option value="{{ semester }}"
+                            {{ "selected" if form_values.get('semester') == semester else "" }}>
+                            {{ semester }}
+                        </option>
+                        {% endfor %}
+                    </select>
+                    {% if field_errors.get('semester') %}<small id="semester-error" class="field-error" role="alert">{{ field_errors.semester }}</small>{% endif %}
+                </label>
+                <button class="btn full" type="submit">Create SAC Card</button>
+            </form>
+            {% else %}
+            <p class="notice">No active students are available in your assigned faculty and class.</p>
+            {% endif %}
+        </section>
+    </div>
+</div>
+{% endblock %}

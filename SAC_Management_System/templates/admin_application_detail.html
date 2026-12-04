@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+{% block title %}SAC Application Details | SAC Portal{% endblock %}
+{% block content %}
+<div class="admin-layout">
+    {% include "admin_sidebar.html" %}
+    <div class="admin-main">
+        <div class="page-heading">
+            <div>
+                <span class="eyebrow">APPLICATION REVIEW</span>
+                <h2>{{ record.student.name or record.student.user.username }}</h2>
+                <p>SAC-{{ record.academic_year|replace('-', '') }}-{{ "%05d"|format(record.id) }} · {{ record.academic_year }} · {{ record.semester }}</p>
+            </div>
+            <div class="actions-inline">
+                {% if logged_user.role == 'admin' %}
+                <a class="btn" href="{{ url_for('admin_new_sac', student_id=record.student_id) }}">＋ Create New SAC Card</a>
+                {% endif %}
+                <a class="btn secondary" href="{{ url_for('admin_dashboard' if logged_user.role == 'admin' else 'teacher_dashboard') }}">← Dashboard</a>
+            </div>
+        </div>
+        <section class="detail-grid">
+            <article class="detail-card">
+                <h3>Personal Information</h3>
+                {% if record.student.photo_filename or record.student_photo %}
+                <img class="detail-photo" src="{{ url_for('sac_image', sac_id=record.id, image_type='photo') }}" alt="Uploaded student photograph">
+                {% endif %}
+                <dl class="detail-list">
+                    <dt>Full name</dt><dd>{{ record.student.name or '—' }}</dd>
+                    <dt>Email ID</dt><dd>{{ record.student.user.email or '—' }}</dd>
+                    <dt>विद्यार्थ्याचे पूर्ण नाव (मराठी)</dt><dd lang="mr">{{ record.student.devanagari_name or '—' }}</dd>
+                    <dt>आईचे नाव</dt><dd lang="mr">{{ record.student.mother_name or '—' }}</dd>
+                    <dt>वडिलांचे नाव</dt><dd lang="mr">{{ record.student.father_name or '—' }}</dd>
+                    <dt>Contact number</dt><dd>{{ record.student.mobile or '—' }}</dd>
+                    <dt>Parent contact</dt><dd>{{ record.student.parent_mobile or '—' }}</dd>
+                    <dt>Address</dt><dd>{{ record.student.address or '—' }}</dd>
+                    <dt>Roll number</dt><dd>{{ record.student.roll_no or '—' }}</dd>
+                    <dt>Aadhaar Card Number</dt><dd>{{ record.student.aadhaar_number|mask_aadhaar }}</dd>
+                    <dt>PRN</dt><dd>{{ record.student.prn or '—' }}</dd>
+                    <dt>Eligibility number</dt><dd>{{ record.student.eligibility_no or '—' }}</dd>
+                    <dt>ABC ID</dt><dd>{{ record.student.abc_id or '—' }}</dd>
+                </dl>
+            </article>
+            <article class="detail-card">
+                <h3>Academic &amp; SAC Information</h3>
+                <dl class="detail-list">
+                    <dt>Course / Faculty</dt><dd>{{ record.student.faculty or '—' }}</dd>
+                    <dt>Department / Class</dt><dd>{{ record.student.class_name or '—' }}</dd>
+                    <dt>Academic year</dt><dd>{{ record.academic_year or '—' }}</dd>
+                    <dt>Semester</dt><dd>{{ record.semester or '—' }}</dd>
+                    <dt>Admission date</dt><dd>{{ record.admission_date or '—' }}</dd>
+                    <dt>Category</dt><dd>{{ record.category or '—' }}</dd>
+                    <dt>Application date</dt>
+                    <dd>{{ (record.submitted_at or record.created_at).strftime('%d %b %Y, %H:%M') if record.created_at else '—' }}</dd>
+                    <dt>Application status</dt>
+                    <dd><span class="badge status-{{ record.status|lower|replace(' ', '-') }}">{{ status_labels.get(record.status, record.status) }}</span></dd>
+                    {% if record.remarks %}<dt>Remarks</dt><dd>{{ record.remarks }}</dd>{% endif %}
+                    {% if record.status == 'Approved' %}
+                    <dt>Approved by</dt><dd>{{ record.approved_by.username if record.approved_by else '—' }}</dd>
+                    <dt>Approval date</dt><dd>{{ record.approved_at.strftime('%d %b %Y, %H:%M') if record.approved_at else '—' }}</dd>
+                    {% endif %}
+                    {% if record.status == 'Rejected' %}
+                    <dt>Rejected by</dt><dd>{{ record.rejected_by.username if record.rejected_by else '—' }}</dd>
+                    <dt>Rejection date</dt><dd>{{ record.rejected_at.strftime('%d %b %Y, %H:%M') if record.rejected_at else '—' }}</dd>
+                    {% endif %}
+                </dl>
+            </article>
+        </section>
+        <section class="card admin-card">
+            <h3>Admission, Fees &amp; Activities</h3>
+            <dl class="detail-list">
+                <dt>Fees paid</dt><dd>{{ record.fees_paid or '—' }}</dd>
+                <dt>Installment</dt><dd>{{ record.installment or '—' }}</dd>
+                <dt>Balance</dt><dd>{{ record.balance or '—' }}</dd>
+                <dt>Scholarship</dt><dd>{{ record.scholarship_type or '—' }}</dd>
+                <dt>Scholarship applied</dt><dd>{{ record.scholarship_applied or '—' }}</dd>
+                <dt>Last year dues</dt><dd>{{ record.last_year_dues or '—' }}</dd>
+                <dt>Previous college</dt><dd>{{ record.previous_college or '—' }}</dd>
+                <dt>Previous college at this institution</dt><dd>{{ record.spascsc_previous or '—' }}</dd>
+                <dt>Previous result</dt><dd>{{ record.pass_status or '—' }}</dd>
+                <dt>ATKT</dt><dd>{{ record.atkt or '—' }}</dd>
+                <dt>Failed papers</dt><dd>{{ record.failed_papers or '—' }}</dd>
+                <dt>Percentage</dt><dd>{{ record.percentage or '—' }}</dd>
+                <dt>CGPA / SGPA</dt><dd>{{ record.cgpa_sgpa or '—' }}</dd>
+                <dt>Hostel</dt><dd>{{ record.hostel_type or '—' }}</dd>
+                <dt>Hostel / Room</dt><dd>{{ record.hostel_name_room or '—' }}</dd>
+                <dt>Rector / Manager</dt><dd>{{ record.rector_manager or '—' }}</dd>
+                <dt>Activities</dt><dd>{{ record.activities or '—' }}</dd>
+            </dl>
+        </section>
+        <section class="card admin-card">
+            <h3>Subject Information</h3>
+            <div class="table-wrap">
+                <table class="admin-table">
+                    <thead><tr><th>Vertical</th><th>Subject</th><th>Course Code</th><th>Credits</th></tr></thead>
+                    <tbody>
+                        {% for subject in record.subjects %}
+                        <tr>
+                            <td>{{ subject.vertical }} · {{ verticals.get(subject.vertical, '') }}</td>
+                            <td>{{ subject.name }}</td>
+                            <td>{{ subject.course_code or '—' }}</td>
+                            <td>{{ subject.credits or '—' }}</td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="4">No subjects have been entered.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+        {% if logged_user.role == 'teacher' and record.status in ['Submitted', 'Under Verification', 'Correction Required'] %}
+        <section class="card admin-card">
+            <h3>Application Decision</h3>
+            <div class="admin-actions">
+                <form method="post" data-confirm="Approve this SAC application?"
+                    action="{{ url_for('teacher_action', sac_id=record.id, action='approve') }}">
+                    <button class="mini-btn" type="submit">Approve</button>
+                </form>
+                <form method="post" data-confirm="Reject this SAC application?"
+                    action="{{ url_for('teacher_action', sac_id=record.id, action='reject') }}">
+                    <input name="remarks" placeholder="Rejection reason" aria-label="Rejection reason" required>
+                    <button class="mini-btn danger" type="submit">Reject</button>
+                </form>
+                <form method="post" action="{{ url_for('teacher_action', sac_id=record.id, action='correction') }}">
+                    <input name="remarks" placeholder="Correction note" aria-label="Correction note" required>
+                    <button class="mini-btn" type="submit">Request correction</button>
+                </form>
+            </div>
+        </section>
+        {% endif %}
+        {% if logged_user.role == 'admin' and record.status == 'Teacher Approved' %}
+        <section class="card admin-card">
+            <h3>Final Admin Approval</h3>
+            <form method="post" data-confirm="Give final approval to this SAC card?"
+                action="{{ url_for('admin_action', sac_id=record.id, action='approve') }}">
+                <button class="mini-btn" type="submit">Approve and Issue Final Card</button>
+            </form>
+        </section>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

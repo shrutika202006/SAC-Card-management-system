@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+{% block title %}SAC Card | {{ record.student.name or 'Student' }}{% endblock %}
+{% block content %}
+{% if not print_mode %}
+<div class="print-toolbar">
+    <a class="btn secondary" href="{{ url_for('profile') }}">← My Profile</a>
+    {% if record.status == 'Approved' %}
+    <button class="btn" type="button" onclick="window.print()">Print SAC Card</button>
+    <a class="btn" data-loading-link href="{{ url_for('download_sac', sac_id=record.id) }}">Download Final Approved PDF</a>
+    {% else %}
+    <a class="btn secondary" data-loading-link href="{{ url_for('download_sac', sac_id=record.id) }}">Download Provisional PDF</a>
+    {% endif %}
+</div>
+{% endif %}
+<article class="sac-paper">
+    <header class="sac-title">
+        <img class="college-logo" src="{{ url_for('static', filename='images/college_logo.png') }}" alt="College logo">
+        <div class="sac-heading-text">
+            <p class="sac-trust-name">{{ trust_name }}</p>
+            <h1>{{ college_name }}</h1>
+            <p>{{ college_address }}</p>
+            <h2>STUDENT ACADEMIC CARD</h2>
+            <p>{{ record.academic_year }} · {{ record.semester }}</p>
+        </div>
+        {% if record.student.photo_filename or record.student_photo %}
+        <img class="student-photo" src="{{ url_for('sac_image', sac_id=record.id, image_type='photo') }}" alt="Student photo">
+        {% else %}
+        <div class="student-photo-placeholder">Student photo</div>
+        {% endif %}
+    </header>
+    <div class="sac-number">SAC CARD NO. SAC-{{ record.academic_year|replace('-', '') }}-{{ "%05d"|format(record.id) }}</div>
+    <section class="sac-section">
+        <h3>Student Details</h3>
+        <div class="sac-grid">
+            <span>Student name</span><b>{{ record.student.name or '—' }}</b>
+            <span>Email ID</span><b>{{ record.student.user.email or '—' }}</b>
+            <span>विद्यार्थ्याचे पूर्ण नाव (मराठी)</span><b lang="mr">{{ record.student.devanagari_name or '—' }}</b>
+            <span>आईचे नाव</span><b lang="mr">{{ record.student.mother_name or '—' }}</b>
+            <span>वडिलांचे नाव</span><b lang="mr">{{ record.student.father_name or '—' }}</b>
+            <span>Faculty / Class</span><b>{{ record.student.faculty or '—' }} / {{ record.student.class_name or '—' }}</b>
+            <span>Roll number</span><b>{{ record.student.roll_no or '—' }}</b>
+            <span>Mobile</span><b>{{ record.student.mobile or '—' }}</b>
+            <span>Parent mobile</span><b>{{ record.student.parent_mobile or '—' }}</b>
+            <span>Permanent address</span><b>{{ record.student.address or '—' }}</b>
+            <span>SPPU PRN</span><b>{{ record.student.prn or '—' }}</b>
+            <span>Eligibility number</span><b>{{ record.student.eligibility_no or '—' }}</b>
+            <span>ABC ID</span><b>{{ record.student.abc_id or '—' }}</b>
+        </div>
+    </section>
+    {% set application_date = record.submitted_at or (record.created_at if record.status != 'Draft' else none) %}
+    {% if application_date %}
+    <p class="card-application-date">
+        Application submitted: {{ application_date.strftime('%d %B %Y, %H:%M') }}
+    </p>
+    {% endif %}
+    <section class="sac-section">
+        <h3>Academic, Fees &amp; Scholarship</h3>
+        <div class="sac-grid">
+            {% for label, value in [
+                ('Admission date', record.admission_date),
+                ('Category', record.category),
+                ('Fees paid', record.fees_paid),
+                ('Installment', record.installment),
+                ('Balance', record.balance),
+                ('Scholarship', record.scholarship_type),
+                ('Scholarship applied', record.scholarship_applied),
+                ('Last year dues', record.last_year_dues),
+                ('Previous college', record.previous_college),
+                ('Previous college SPACSC', record.spascsc_previous),
+                ('Pass', record.pass_status),
+                ('ATKT', record.atkt),
+                ('Failed papers', record.failed_papers),
+                ('Percentage', record.percentage),
+                ('CGPA/SGPA', record.cgpa_sgpa),
+                ('Hostel', record.hostel_type),
+                ('Hostel/Room', record.hostel_name_room),
+                ('Rector/Manager', record.rector_manager),
+                ('Activities', record.activities)
+            ] %}
+            <span>{{ label }}</span><b>{{ value or '—' }}</b>
+            {% endfor %}
+        </div>
+    </section>
+    <section class="sac-section">
+        <h3>Subjects Offered</h3>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr><th>Vertical</th><th>Name</th><th>Course Code</th><th>Credits</th></tr>
+                </thead>
+                <tbody>
+                    {% for subject in record.subjects %}
+                    <tr>
+                        <td>{{ subject.vertical }} · {{ verticals.get(subject.vertical, '') }}</td>
+                        <td>{{ subject.name }}</td>
+                        <td>{{ subject.course_code }}</td>
+                        <td>{{ subject.credits }}</td>
+                    </tr>
+                    {% else %}
+                    <tr><td colspan="4">Subjects not entered.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+    <section class="approval-panel status-{{ record.status|lower|replace(' ', '-') }}">
+        <div>
+            <span class="eyebrow">ONLINE APPROVAL STATUS</span>
+            <h3>{{ status_labels.get(record.status, record.status) }}</h3>
+        </div>
+        {% if record.status == 'Approved' %}
+        <p>
+            Digitally approved by {{ record.approved_by.username if record.approved_by else 'Authorised teacher' }}
+            {% if record.approved_at %} on {{ record.approved_at.strftime('%d %B %Y, %H:%M') }}{% endif %}
+        </p>
+        {% elif record.status == 'Rejected' %}
+        <p>
+            {% if record.rejected_at %}Rejected on {{ record.rejected_at.strftime('%d %B %Y, %H:%M') }}{% endif %}
+            {% if record.rejected_by %} by {{ record.rejected_by.username }}.{% endif %}
+            {{ record.remarks }}
+        </p>
+        {% elif record.remarks %}
+        <p>{{ record.remarks }}</p>
+        {% else %}
+        <p>This application is awaiting an authorised teacher's review.</p>
+        {% endif %}
+    </section>
+    {% if record.student_signature %}
+    <div class="student-signature-card">
+        <span>Student signature (uploaded)</span>
+        <img src="{{ url_for('sac_image', sac_id=record.id, image_type='signature') }}" alt="Student signature">
+    </div>
+    {% endif %}
+</article>
+{% if not print_mode and logged_user.role == 'student' %}
+<form class="submit-row" method="post" action="{{ url_for('submit_sac', sac_id=record.id) }}">
+    <button class="btn" {% if record.status in ['Submitted', 'Under Verification', 'Approved'] %}disabled{% endif %}>
+        Submit for Teacher Approval
+    </button>
+</form>
+{% endif %}
+{% if print_mode %}
+<script>window.addEventListener("load", function () { window.print(); });</script>
+{% endif %}
+{% endblock %}

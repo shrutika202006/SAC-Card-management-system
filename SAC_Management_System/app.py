@@ -1,0 +1,2996 @@
+import math
+import os
+import re
+import secrets
+import uuid
+from io import BytesIO
+from datetime import datetime, timezone
+import click
+from flask import (
+    Flask,
+    abort,
+    flash,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    send_from_directory,
+    session,
+    url_for,
+    Response,
+)
+from flask_sqlalchemy import SQLAlchemy
+from sqlalchemy import Index, inspect, or_, text
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from dotenv import load_dotenv
+from werkzeug.security import generate_password_hash, check_password_hash
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image as RLImage, LongTable
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from PIL import Image as PILImage
+
+# --------------------------------------------------
+# Flask application and path configuration
+# --------------------------------------------------
+
+BASE_DIR = os.path.abspath(os.path.dirname(__file__))
+SAC_PDF_FONT_DIR = os.path.join(BASE_DIR, "static", "fonts")
+SAC_PDF_FONT_REGULAR = "SACDevanagari"
+SAC_PDF_FONT_BOLD = "SACDevanagari-Bold"
+pdfmetrics.registerFont(TTFont(
+    SAC_PDF_FONT_REGULAR,
+    os.path.join(SAC_PDF_FONT_DIR, "SACDevanagari-Regular.ttf"),
+    shapable=True,
+))
+pdfmetrics.registerFont(TTFont(
+    SAC_PDF_FONT_BOLD,
+    os.path.join(SAC_PDF_FONT_DIR, "SACDevanagari-Bold.ttf"),
+    shapable=True,
+))
+if not all(
+    pdfmetrics.getFont(font_name).shapable
+    for font_name in (SAC_PDF_FONT_REGULAR, SAC_PDF_FONT_BOLD)
+):
+    raise RuntimeError(
+        "Install uharfbuzz to shape Devanagari text in SAC Card PDFs."
+    )
+pdfmetrics.registerFontFamily(
+    SAC_PDF_FONT_REGULAR,
+    normal=SAC_PDF_FONT_REGULAR,
+    bold=SAC_PDF_FONT_BOLD,
+    italic=SAC_PDF_FONT_REGULAR,
+    boldItalic=SAC_PDF_FONT_BOLD,
+)
+
+
+class SACPDFParagraph(Paragraph):
+    def __init__(self, text, style, *args, **kwargs):
+        self.actual_text = str(text)
+        super().__init__(self.actual_text, style, *args, **kwargs)
+
+    def draw(self):
+        if re.search(r"[\u0900-\u097f]", self.actual_text):
+            actual_text = self.actual_text.encode("utf-16-be").hex().upper()
+            self.canv._code.append(
+                f"/Span << /ActualText <FEFF{actual_text}> >> BDC"
+            )
+            super().draw()
+            self.canv._code.append("EMC")
+            return
+        super().draw()
+
+
+def sac_pdf_value_paragraph(value, styles, **style_options):
+    text = str(value)
+    has_devanagari = bool(re.search(r"[\u0900-\u097f]", text))
+    style = ParagraphStyle(
+        name="SACPDFValue",
+        parent=styles["Normal"],
+        fontName=(
+            SAC_PDF_FONT_REGULAR
+            if has_devanagari
+            else styles["Normal"].fontName
+        ),
+        shaping=has_devanagari,
+        **style_options,
+    )
+    paragraph_class = SACPDFParagraph if has_devanagari else Paragraph
+    return paragraph_class(text, style)
+
+
+def sac_pdf_table_value(value, styles):
+    text = str(value)
+    if re.search(r"[\u0900-\u097f]", text):
+        return sac_pdf_value_paragraph(text, styles)
+    return text
+
+
+load_dotenv(os.path.join(BASE_DIR, ".env"))
+APP_ENV = os.getenv("APP_ENV", "development").strip().lower()
+IS_PRODUCTION = APP_ENV == "production"
+SECRET_KEY = os.getenv("SECRET_KEY")
+DATABASE_URL = os.getenv("DATABASE_URL")
+
+if IS_PRODUCTION and not SECRET_KEY:
+    raise RuntimeError("SECRET_KEY must be configured in production.")
+if IS_PRODUCTION and len(SECRET_KEY) < 32:
+    raise RuntimeError("Production SECRET_KEY must contain at least 32 characters.")
+if IS_PRODUCTION and not DATABASE_URL:
+    raise RuntimeError("DATABASE_URL must point to a managed database in production.")
+if IS_PRODUCTION and not DATABASE_URL.startswith(
+    ("postgres://", "postgresql://", "postgresql+psycopg://")
+):
+    raise RuntimeError("Production DATABASE_URL must use PostgreSQL.")
+if IS_PRODUCTION and not os.getenv("UPLOAD_DIR"):
+    raise RuntimeError("UPLOAD_DIR must point to persistent storage in production.")
+
+# Store the SQLite database in Windows Local AppData. This avoids OneDrive,
+# Desktop-folder and synced-path issues when creating the database folder.
+APP_DATA_DIR = os.path.join(
+    os.environ.get("LOCALAPPDATA", os.path.expanduser("~")),
+    "SAC_Management_System"
+)
+os.makedirs(APP_DATA_DIR, exist_ok=True)
+SAC_UPLOAD_DIR = os.path.abspath(
+    os.getenv("UPLOAD_DIR", os.path.join(APP_DATA_DIR, "sac_uploads"))
+)
+os.makedirs(SAC_UPLOAD_DIR, exist_ok=True)
+
+app = Flask(__name__)
+
+app.config["SECRET_KEY"] = SECRET_KEY or secrets.token_urlsafe(48)
+app.config["MAX_CONTENT_LENGTH"] = 11 * 1024 * 1024
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_SECURE"] = IS_PRODUCTION
+app.config["PREFERRED_URL_SCHEME"] = "https" if IS_PRODUCTION else "http"
+app.config["DEBUG"] = False
+
+# Use DATABASE_URL if supplied; otherwise use a local SQLite database.
+if DATABASE_URL:
+    if DATABASE_URL.startswith("postgres://"):
+        DATABASE_URL = DATABASE_URL.replace(
+            "postgres://", "postgresql+psycopg://", 1
+        )
+    elif DATABASE_URL.startswith("postgresql://"):
+        DATABASE_URL = DATABASE_URL.replace(
+            "postgresql://", "postgresql+psycopg://", 1
+        )
+else:
+    sqlite_path = os.path.join(APP_DATA_DIR, "sac_management.db").replace("\\", "/")
+    DATABASE_URL = f"sqlite:///{sqlite_path}"
+
+app.config["SQLALCHEMY_DATABASE_URI"] = DATABASE_URL
+app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"pool_pre_ping": True}
+
+db = SQLAlchemy(app)
+
+# --------------------------------------------------
+# College details and subject verticals
+# --------------------------------------------------
+
+TRUST_NAME = "Agricultural Development Trust's"
+COLLEGE = "Sharadabai Pawar Mahila Arts, Commerce and Science College"
+ADDRESS = "Shardanager, Malegaon Bk., Baramati, Pune, Maharashtra"
+
+VERTICALS = {
+    "V1": "Major",
+    "V2": "Minor",
+    "V3": "GE/OE",
+    "V4": "SEC/VSC",
+    "V5": "IKS/AEC/VEC",
+    "V6": "FP/CC/CEP/RP/OJT",
+}
+
+SEMESTERS = (
+    "Semester I",
+    "Semester II",
+    "Semester III",
+    "Semester IV",
+    "Semester V",
+    "Semester VI",
+    "Semester VII",
+    "Semester VIII",
+)
+SAC_CARD_CREATION_SEMESTERS = SEMESTERS[:6]
+
+CATEGORIES = (
+    "Open / General",
+    "Scheduled Caste (SC)",
+    "Scheduled Tribe (ST)",
+    "Vimukta Jati (VJ-A)",
+    "Nomadic Tribe (NT-B)",
+    "Nomadic Tribe (NT-C)",
+    "Nomadic Tribe (NT-D)",
+    "Other Backward Class (OBC)",
+    "Special Backward Class (SBC)",
+    "Socially and Educationally Backward Class (SEBC)",
+    "Economically Weaker Section (EWS)",
+    "Other",
+)
+
+FACULTIES = (
+    "Home Science",
+    "B.A.",
+    "B.Com.",
+    "BCA",
+    "BCS / B.Sc. Computer Science",
+    "B.Sc.",
+    "B.Voc.",
+)
+
+FACULTY_CLASSES = {
+    "Home Science": ("FY Home Science", "SY Home Science", "TY Home Science"),
+    "B.A.": ("FYBA", "SYBA", "TYBA"),
+    "B.Com.": ("FYBCom", "SYBCom", "TYBCom"),
+    "BCA": ("FYBCA", "SYBCA", "TYBCA"),
+    "BCS / B.Sc. Computer Science": (
+        "FYBCS", "SYBCS", "TYBCS", "Fourth Year BCS",
+    ),
+    "B.Sc.": ("FYBSc", "SYBSc", "TYBSc"),
+    "B.Voc.": ("FYBVoc", "SYBVoc", "TYBVoc"),
+}
+
+MAX_IMAGE_SIZE = 5 * 1024 * 1024
+IMAGE_COLUMNS = {
+    "signature": "student_signature",
+}
+EMAIL_PATTERN = re.compile(
+    r"^[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@"
+    r"[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?"
+    r"(?:\.[A-Z0-9](?:[A-Z0-9-]{0,61}[A-Z0-9])?)+$",
+    re.IGNORECASE,
+)
+STATUS_LABELS = {
+    "Draft": "Draft",
+    "Submitted": "Pending Approval",
+    "Under Verification": "Pending Approval",
+    "Approved": "Approved",
+    "Rejected": "Rejected",
+    "Correction Required": "Correction Required",
+    "Teacher Approved": "Approved by Teacher",
+}
+PENDING_STATUSES = ("Submitted", "Under Verification", "Correction Required", "Teacher Approved")
+APPLICATION_FILTERS = {
+    "all": (),
+    "pending": PENDING_STATUSES,
+    "approved": ("Approved",),
+    "rejected": ("Rejected",),
+}
+STUDENT_DELETION_REASONS = (
+    "Dummy / Fake Registration",
+    "Duplicate Student Profile",
+    "Invalid Student Details",
+    "Incorrect PRN",
+    "Student Not Belonging to This Class",
+    "Other",
+)
+PROFILE_FIELDS = (
+    "name",
+    "devanagari_name",
+    "mother_name",
+    "father_name",
+    "faculty",
+    "class_name",
+    "roll_no",
+    "mobile",
+    "parent_mobile",
+    "address",
+    "aadhaar_number",
+    "prn",
+    "eligibility_no",
+    "abc_id",
+    "date_of_birth",
+    "gender",
+)
+PROFILE_REQUIRED_FIELDS = (
+    "name",
+    "devanagari_name",
+    "mother_name",
+    "father_name",
+    "faculty",
+    "class_name",
+    "roll_no",
+    "mobile",
+    "parent_mobile",
+    "address",
+)
+PROFILE_ERROR_MESSAGES = {
+    "name": "कृपया विद्यार्थ्याचे पूर्ण नाव भरा.",
+    "devanagari_name": "कृपया विद्यार्थ्याचे पूर्ण नाव मराठीत भरा.",
+    "mother_name": "कृपया आईचे नाव भरा.",
+    "father_name": "कृपया वडिलांचे नाव भरा.",
+    "student_photo": "कृपया विद्यार्थ्याचा फोटो अपलोड करा.",
+    "aadhaar_number": "Aadhaar Card Number must contain exactly 12 digits (0-9), with no spaces.",
+}
+PROFILE_FIELD_LABELS = {
+    "name": "Student full name",
+    "devanagari_name": "Student full name in Marathi",
+    "mother_name": "Mother name",
+    "father_name": "Father name",
+    "faculty": "Faculty / Stream",
+    "class_name": "Class / Academic Year",
+    "roll_no": "Roll number",
+    "mobile": "Student mobile",
+    "parent_mobile": "Parent's mobile",
+    "address": "Permanent address",
+    "student_photo": "Student photo",
+    "aadhaar_number": "Aadhaar Card Number",
+}
+ACADEMIC_FIELDS = (
+    "admission_date",
+    "category",
+    "fees_paid",
+    "installment",
+    "balance",
+    "scholarship_type",
+    "scholarship_applied",
+    "last_year_dues",
+    "previous_college",
+    "spascsc_previous",
+    "pass_status",
+    "atkt",
+    "failed_papers",
+    "percentage",
+    "cgpa_sgpa",
+    "sgpa",
+    "cgpa",
+    "grade",
+    "division",
+    "course_name",
+    "hostel_type",
+    "hostel_name_room",
+    "rector_manager",
+    "activities",
+)
+ACADEMIC_REQUIRED_FIELDS = (
+    "admission_date",
+    "category",
+    "fees_paid",
+    "balance",
+    "scholarship_applied",
+    "spascsc_previous",
+    "pass_status",
+    "atkt",
+)
+ACADEMIC_MAX_LENGTHS = {
+    "admission_date": 30,
+    "category": 80,
+    "fees_paid": 30,
+    "installment": 30,
+    "balance": 30,
+    "scholarship_type": 150,
+    "scholarship_applied": 10,
+    "last_year_dues": 100,
+    "previous_college": 200,
+    "spascsc_previous": 10,
+    "pass_status": 10,
+    "atkt": 10,
+    "failed_papers": 20,
+    "percentage": 20,
+    "cgpa_sgpa": 30,
+    "sgpa": 30,
+    "cgpa": 30,
+    "grade": 30,
+    "division": 30,
+    "course_name": 100,
+    "hostel_type": 100,
+    "hostel_name_room": 200,
+    "rector_manager": 200,
+}
+
+
+# --------------------------------------------------
+# Database models
+# --------------------------------------------------
+
+class User(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    username = db.Column(db.String(80), unique=True, nullable=False)
+    email = db.Column(db.String(254), nullable=True)
+    password_hash = db.Column(db.String(255), nullable=False)
+    role = db.Column(db.String(20), default="student", nullable=False)
+    assigned_faculty = db.Column(db.String(100), nullable=True)
+    assigned_class_name = db.Column(db.String(100), nullable=True)
+    assigned_academic_year = db.Column(db.String(20), nullable=True)
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
+    must_change_password = db.Column(db.Boolean, nullable=False, default=False)
+
+    student = db.relationship(
+        "Student",
+        backref="user",
+        foreign_keys="Student.user_id",
+        uselist=False,
+        cascade="all, delete-orphan"
+    )
+
+
+USER_EMAIL_INDEX = Index("uq_user_email", User.email, unique=True)
+
+
+class Student(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(
+        db.Integer,
+        db.ForeignKey("user.id"),
+        unique=True,
+        nullable=False
+    )
+
+    name = db.Column(db.String(150), default="")
+    devanagari_name = db.Column(db.String(150), default="")
+    mother_name = db.Column(db.String(150), default="")
+    father_name = db.Column(db.String(150), default="")
+    guardian_name = db.Column(db.String(150), default="")
+    faculty = db.Column(db.String(100), default="Science")
+    class_name = db.Column(db.String(100), default="")
+    roll_no = db.Column(db.String(30), default="")
+    mobile = db.Column(db.String(20), default="")
+    parent_mobile = db.Column(db.String(20), default="")
+    address = db.Column(db.Text, default="")
+    aadhaar_number = db.Column(db.String(12), nullable=True)
+    prn = db.Column(db.String(60), default="")
+    eligibility_no = db.Column(db.String(60), default="")
+    abc_id = db.Column(db.String(60), default="")
+    date_of_birth = db.Column(db.String(30), default="")
+    gender = db.Column(db.String(20), default="")
+    photo_filename = db.Column(db.String(255), nullable=True)
+    is_deleted = db.Column(db.Boolean, nullable=False, default=False)
+    deleted_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    deleted_by_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
+    deletion_reason = db.Column(db.String(100), nullable=True)
+    deletion_note = db.Column(db.Text, nullable=True)
+
+    sac_records = db.relationship(
+        "SACRecord",
+        backref="student",
+        cascade="all, delete-orphan"
+    )
+
+    deleted_by = db.relationship("User", foreign_keys=[deleted_by_id])
+
+
+class StudentDeletionLog(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    student_id = db.Column(db.Integer, nullable=False, index=True)
+    student_name = db.Column(db.String(150), nullable=False)
+    student_email = db.Column(db.String(254), nullable=True)
+    student_prn = db.Column(db.String(60), nullable=True)
+    faculty = db.Column(db.String(100), nullable=False)
+    class_name = db.Column(db.String(100), nullable=False)
+    teacher_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    teacher_username = db.Column(db.String(80), nullable=False)
+    deletion_reason = db.Column(db.String(100), nullable=False)
+    deletion_note = db.Column(db.Text, nullable=True)
+    deleted_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    sac_record_count = db.Column(db.Integer, nullable=False, default=0)
+    sac_card_statuses = db.Column(db.Text, nullable=False, default="")
+    had_photo = db.Column(db.Boolean, nullable=False, default=False)
+    had_signature = db.Column(db.Boolean, nullable=False, default=False)
+    related_subject_count = db.Column(db.Integer, nullable=False, default=0)
+
+
+class SACRecord(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    student_id = db.Column(
+        db.Integer,
+        db.ForeignKey("student.id"),
+        nullable=False
+    )
+
+    academic_year = db.Column(db.String(20), default="2026-27")
+    semester = db.Column(db.String(30), default="Semester I")
+    admission_date = db.Column(db.String(30), default="")
+    category = db.Column(db.String(80), default="")
+    fees_paid = db.Column(db.String(30), default="")
+    installment = db.Column(db.String(30), default="")
+    balance = db.Column(db.String(30), default="")
+    scholarship_type = db.Column(db.String(150), default="")
+    scholarship_applied = db.Column(db.String(10), default="No")
+    last_year_dues = db.Column(db.String(100), default="")
+    previous_college = db.Column(db.String(200), default="")
+    spascsc_previous = db.Column(db.String(10), default="No")
+    pass_status = db.Column(db.String(10), default="")
+    atkt = db.Column(db.String(10), default="No")
+    failed_papers = db.Column(db.String(20), default="")
+    percentage = db.Column(db.String(20), default="")
+    cgpa_sgpa = db.Column(db.String(30), default="")
+    sgpa = db.Column(db.String(30), default="")
+    cgpa = db.Column(db.String(30), default="")
+    grade = db.Column(db.String(30), default="")
+    division = db.Column(db.String(30), default="")
+    course_name = db.Column(db.String(100), default="")
+    hostel_type = db.Column(db.String(100), default="")
+    hostel_name_room = db.Column(db.String(200), default="")
+    rector_manager = db.Column(db.String(200), default="")
+    activities = db.Column(db.Text, default="")
+    status = db.Column(db.String(30), default="Draft")
+    remarks = db.Column(db.Text, default="")
+    student_photo = db.Column(db.String(255), nullable=True)
+    student_signature = db.Column(db.String(255), nullable=True)
+    teacher_approved_by_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
+    teacher_approved_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    approved_by_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
+    approved_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    rejected_by_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
+    rejected_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    submitted_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    approved_by = db.relationship("User", foreign_keys=[approved_by_id])
+    teacher_approved_by = db.relationship("User", foreign_keys=[teacher_approved_by_id])
+    rejected_by = db.relationship("User", foreign_keys=[rejected_by_id])
+    subjects = db.relationship(
+        "StudentSubject",
+        backref="sac",
+        cascade="all, delete-orphan"
+    )
+
+
+def ensure_sac_record_identity_index():
+    with db.engine.connect() as connection:
+        duplicate_exists = connection.execute(text(
+            "SELECT 1 FROM sac_record "
+            "WHERE academic_year IS NOT NULL AND semester IS NOT NULL "
+            "GROUP BY student_id, academic_year, semester "
+            "HAVING COUNT(*) > 1 LIMIT 1"
+        )).first() is not None
+
+    if duplicate_exists:
+        app.logger.error(
+            "Skipped the SAC student/year/semester unique index because "
+            "existing duplicate records must be preserved."
+        )
+        return
+
+    index = Index(
+        "uq_sac_student_academic_year_semester",
+        SACRecord.student_id,
+        SACRecord.academic_year,
+        SACRecord.semester,
+        unique=True,
+    )
+    try:
+        index.create(bind=db.engine, checkfirst=True)
+    except IntegrityError:
+        app.logger.exception(
+            "Could not create the SAC student/year/semester unique index."
+        )
+
+
+class Subject(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    vertical = db.Column(db.String(10), nullable=False)
+    name = db.Column(db.String(150), nullable=False)
+    code = db.Column(db.String(60), default="")
+    basket_title = db.Column(db.String(150), default="")
+    course_code = db.Column(db.String(60), default="")
+    credits = db.Column(db.String(20), default="")
+
+
+class StudentSubject(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    sac_id = db.Column(
+        db.Integer,
+        db.ForeignKey("sac_record.id"),
+        nullable=False
+    )
+    vertical = db.Column(db.String(10), nullable=False)
+    name = db.Column(db.String(150), nullable=False)
+    code = db.Column(db.String(60), default="")
+    basket_title = db.Column(db.String(150), default="")
+    course_code = db.Column(db.String(60), default="")
+    credits = db.Column(db.String(20), default="")
+    marks_obtained = db.Column(db.String(20), default="")
+    maximum_marks = db.Column(db.String(20), default="")
+    grade = db.Column(db.String(30), default="")
+    result = db.Column(db.String(30), default="")
+
+
+def profile_form_values(student):
+    return {
+        field: getattr(student, field, "") or ""
+        for field in PROFILE_FIELDS
+    }
+
+
+@app.template_filter("mask_aadhaar")
+def mask_aadhaar_number(value):
+    value = str(value or "")
+    if not value:
+        return "—"
+    if re.fullmatch(r"[0-9]{12}", value) is None:
+        return "Unavailable"
+    return f"XXXX XXXX {value[-4:]}"
+
+
+def validate_profile_values(values, photo_available, require_photo=False, student=None):
+    errors = {}
+    for field in PROFILE_REQUIRED_FIELDS:
+        value = (values.get(field) or "").strip()
+        if not value:
+            errors[field] = PROFILE_ERROR_MESSAGES.get(
+                field, "कृपया सर्व आवश्यक माहिती भरा."
+            )
+
+    max_lengths = {
+        "name": 150,
+        "devanagari_name": 150,
+        "mother_name": 150,
+        "father_name": 150,
+        "faculty": 100,
+        "class_name": 100,
+        "roll_no": 30,
+        "mobile": 20,
+        "parent_mobile": 20,
+        "prn": 60,
+        "eligibility_no": 60,
+        "abc_id": 60,
+        "date_of_birth": 30,
+        "gender": 20,
+    }
+    for field, max_length in max_lengths.items():
+        if len((values.get(field) or "").strip()) > max_length:
+            errors[field] = f"Please use no more than {max_length} characters."
+
+    faculty = (values.get("faculty") or "").strip()
+    if faculty not in FACULTIES:
+        errors["faculty"] = "Please select a valid faculty."
+    class_name = (values.get("class_name") or "").strip()
+    if faculty and class_name not in FACULTY_CLASSES.get(faculty, ()):
+        errors["class_name"] = "Please select a class valid for the chosen faculty."
+    gender = (values.get("gender") or "").strip()
+    if gender and gender not in {"Female", "Male", "Other"}:
+        errors["gender"] = "Please select a valid gender."
+
+    aadhaar_number = values.get("aadhaar_number") or ""
+    if aadhaar_number and re.fullmatch(r"[0-9]{12}", aadhaar_number) is None:
+        errors["aadhaar_number"] = PROFILE_ERROR_MESSAGES["aadhaar_number"]
+
+    prn = (values.get("prn") or "").strip()
+    if prn:
+        prn_query = Student.query.filter(
+            db.func.lower(Student.prn) == prn.lower()
+        )
+        if student:
+            prn_query = prn_query.filter(Student.id != student.id)
+        existing = prn_query.first()
+        if existing:
+            errors["prn"] = "This PRN is already registered."
+
+    if require_photo and not photo_available:
+        errors["student_photo"] = PROFILE_ERROR_MESSAGES["student_photo"]
+    return errors
+
+
+def academic_form_values(record):
+    return {
+        field: getattr(record, field, "") or ""
+        for field in ACADEMIC_FIELDS
+    }
+
+
+def sppu_grade_to_percentage(value):
+    """Convert SPPU CGPA/SGPA using: percentage = (grade - 0.75) x 10."""
+    grade = float(value)
+    if not math.isfinite(grade) or grade < 4 or grade > 10:
+        raise ValueError("CGPA / SGPA must be between 4.00 and 10.00.")
+    return round(max(0.0, min(100.0, (grade - 0.75) * 10)), 2)
+
+
+def validate_academic_values(values, current_category=None):
+    errors = {}
+    for field, max_length in ACADEMIC_MAX_LENGTHS.items():
+        if len((values.get(field) or "").strip()) > max_length:
+            errors[field] = f"Please use no more than {max_length} characters."
+
+    for field in ACADEMIC_REQUIRED_FIELDS:
+        if not (values.get(field) or "").strip():
+            errors[field] = "कृपया सर्व आवश्यक माहिती भरा."
+
+    category = (values.get("category") or "").strip()
+    if category and category not in CATEGORIES and category != current_category:
+        errors["category"] = "कृपया योग्य प्रवर्ग निवडा."
+
+    for field in (
+        "scholarship_applied",
+        "spascsc_previous",
+        "pass_status",
+        "atkt",
+    ):
+        value = (values.get(field) or "").strip()
+        if value and value not in {"Yes", "No"}:
+            errors[field] = "कृपया योग्य माहिती निवडा."
+
+    if values.get("scholarship_applied") == "Yes" and not (
+        values.get("scholarship_type") or ""
+    ).strip():
+        errors["scholarship_type"] = "Enter the scholarship name or type."
+    if values.get("atkt") == "Yes" and not (values.get("failed_papers") or "").strip():
+        errors["failed_papers"] = "Enter the number of failed papers."
+    conversion_type = (values.get("conversion_type") or "").strip().lower()
+    if conversion_type and conversion_type not in {"sgpa", "cgpa"}:
+        errors["conversion_type"] = "Select SGPA or CGPA."
+    elif conversion_type:
+        grade_value = (values.get(conversion_type) or "").strip()
+        if not grade_value:
+            errors[conversion_type] = (
+                f"Enter a valid {conversion_type.upper()} between 4.00 and 10.00."
+            )
+        else:
+            try:
+                converted = sppu_grade_to_percentage(grade_value)
+                values["percentage"] = f"{converted:.2f}"
+                values["cgpa_sgpa"] = grade_value
+            except (TypeError, ValueError):
+                errors[conversion_type] = (
+                    f"Enter a valid {conversion_type.upper()} between 4.00 and 10.00."
+                )
+    else:
+        if not (values.get("percentage") or "").strip() and not (
+            values.get("cgpa_sgpa") or ""
+        ).strip():
+            errors["percentage"] = "Enter either percentage or CGPA / SGPA."
+        cgpa_sgpa = (values.get("cgpa_sgpa") or "").strip()
+        if cgpa_sgpa:
+            try:
+                converted = sppu_grade_to_percentage(cgpa_sgpa)
+                values["percentage"] = f"{converted:.2f}"
+            except (TypeError, ValueError):
+                errors["cgpa_sgpa"] = (
+                    "Enter a valid CGPA / SGPA between 4.00 and 10.00."
+                )
+    return errors
+
+
+def student_photo_filename(student):
+    if not student:
+        return None
+    filenames = [student.photo_filename]
+    filenames.extend(
+        record.student_photo for record in reversed(list(student.sac_records))
+    )
+    for filename in filenames:
+        if (
+            filename
+            and os.path.basename(filename) == filename
+            and os.path.isfile(os.path.join(SAC_UPLOAD_DIR, filename))
+        ):
+            return filename
+    return None
+
+
+def student_has_photo(student):
+    return bool(student_photo_filename(student))
+
+
+def format_status_datetime(value):
+    return value.strftime("%d %b %Y, %H:%M") if value else ""
+
+
+def current_academic_year():
+    now = datetime.now()
+    start_year = now.year if now.month >= 6 else now.year - 1
+    return f"{start_year}-{(start_year + 1) % 100:02d}"
+
+
+def existing_sac_card(student_id, academic_year, semester):
+    return SACRecord.query.filter_by(
+        student_id=student_id,
+        academic_year=academic_year,
+        semester=semester,
+    ).first()
+
+
+# --------------------------------------------------
+# Login and common helpers
+# --------------------------------------------------
+
+def current_user():
+    user_id = session.get("user_id")
+    if not user_id:
+        return None
+    user = db.session.get(User, user_id)
+    if user and (
+        not user.is_active
+        or (
+            user.role == "student"
+            and user.student
+            and user.student.is_deleted
+        )
+    ):
+        session.clear()
+        return None
+    return user
+
+
+@app.context_processor
+def common_context():
+    return {
+        "trust_name": TRUST_NAME,
+        "college_name": COLLEGE,
+        "college_address": ADDRESS,
+        "verticals": VERTICALS,
+        "categories": CATEGORIES,
+        "status_labels": STATUS_LABELS,
+        "faculties": FACULTIES,
+        "faculty_classes": FACULTY_CLASSES,
+        "deletion_reasons": STUDENT_DELETION_REASONS,
+        "logged_user": current_user(),
+    }
+
+
+def is_teacher(user):
+    return bool(user and user.role in {"teacher", "admin"})
+
+
+def can_access_record(user, record):
+    return bool(
+        user
+        and record
+        and (
+            (is_teacher(user) and staff_can_access_student(user, record.student))
+            or (
+                user.role == "student"
+                and user.student
+                and not user.student.is_deleted
+                and record.student_id == user.student.id
+            )
+        )
+    )
+
+
+def owns_record(user, record):
+    return bool(
+        user
+        and user.role == "student"
+        and user.student
+        and not user.student.is_deleted
+        and record
+        and record.student_id == user.student.id
+    )
+
+
+def staff_can_access_student(user, student):
+    if not is_teacher(user) or not student or student.is_deleted:
+        return False
+    assigned_faculty = (getattr(user, "assigned_faculty", None) or "").strip()
+    assigned_class = (getattr(user, "assigned_class_name", None) or "").strip()
+    assigned_year = (getattr(user, "assigned_academic_year", None) or "").strip()
+    if not assigned_faculty or not assigned_class:
+        return False
+    if assigned_faculty and (student.faculty or "").strip().lower() != assigned_faculty.lower():
+        return False
+    if assigned_class and (student.class_name or "").strip().lower() != assigned_class.lower():
+        return False
+    if assigned_year:
+        latest_years = [record.academic_year for record in student.sac_records]
+        if assigned_year not in latest_years:
+            return False
+    return True
+
+
+def staff_class_username(class_name, admin=False):
+    normalized_class = class_name.replace("Fourth Year", "Fourth")
+    prefix = re.sub(r"[^A-Za-z0-9]", "", normalized_class).capitalize()
+    return f"{prefix}{'Admin' if admin else ''}123"
+
+
+def staff_assignment_filter(query, user, student_model=Student):
+    faculty = (getattr(user, "assigned_faculty", None) or "").strip()
+    class_name = (getattr(user, "assigned_class_name", None) or "").strip()
+    if not faculty or not class_name:
+        return query.filter(False)
+    return query.filter(
+        db.func.lower(student_model.faculty) == faculty.lower(),
+        db.func.lower(student_model.class_name) == class_name.lower(),
+    )
+
+
+@app.before_request
+def enforce_staff_password_change():
+    user = current_user()
+    if (
+        user
+        and user.role in {"teacher", "admin"}
+        and user.must_change_password
+        and request.endpoint not in {
+            "change_password", "logout", "static", "admin_login", "teacher_login"
+        }
+    ):
+        return redirect(url_for("change_password"))
+
+
+class ImageValidationError(ValueError):
+    pass
+
+
+def validate_image_upload(upload):
+    extension = os.path.splitext(upload.filename)[1].lower()
+    if extension not in {".jpg", ".jpeg", ".png"}:
+        raise ImageValidationError("Upload a JPG or PNG image.")
+
+    upload.stream.seek(0, os.SEEK_END)
+    file_size = upload.stream.tell()
+    upload.stream.seek(0)
+    if file_size == 0 or file_size > MAX_IMAGE_SIZE:
+        raise ImageValidationError("Each image must be no larger than 5 MB.")
+
+    header = upload.stream.read(8)
+    upload.stream.seek(0)
+    is_png = header == b"\x89PNG\r\n\x1a\n"
+    is_jpeg = header.startswith(b"\xff\xd8\xff")
+    if (extension == ".png" and not is_png) or (
+        extension in {".jpg", ".jpeg"} and not is_jpeg
+    ):
+        raise ImageValidationError("The file contents do not match a JPG or PNG image.")
+
+    return ".png" if is_png else ".jpg"
+
+
+def remove_sac_image(filename):
+    if not filename or os.path.basename(filename) != filename:
+        return
+    path = os.path.join(SAC_UPLOAD_DIR, filename)
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+
+
+def save_uploaded_image(upload):
+    extension = validate_image_upload(upload)
+    filename = f"{uuid.uuid4().hex}{extension}"
+    path = os.path.join(SAC_UPLOAD_DIR, filename)
+    try:
+        upload.save(path)
+    except OSError:
+        remove_sac_image(filename)
+        raise
+    return filename
+
+
+def login_required():
+    user = current_user()
+    if not user:
+        flash("Please log in first.", "error")
+        return False
+    return user
+
+
+def login_redirect_url():
+    if request.path.startswith("/teacher"):
+        return url_for("teacher_login")
+    if request.path.startswith("/admin"):
+        return url_for("admin_login")
+    return url_for("login")
+
+
+# --------------------------------------------------
+# Public and authentication routes
+# --------------------------------------------------
+
+@app.route("/")
+def home():
+    active_students = Student.query.join(
+        User, Student.user_id == User.id
+    ).filter(
+        Student.is_deleted.is_(False),
+        User.is_active.is_(True),
+    )
+    active_student_ids = active_students.with_entities(Student.id)
+    applications = SACRecord.query.filter(
+        SACRecord.student_id.in_(active_student_ids)
+    )
+    home_stats = {
+        "students": active_students.count(),
+        "applications": applications.count(),
+        "approved": applications.filter(SACRecord.status == "Approved").count(),
+        "pending": applications.filter(
+            SACRecord.status.in_(PENDING_STATUSES)
+        ).count(),
+        "faculties": active_students.with_entities(
+            Student.faculty
+        ).filter(
+            Student.faculty.isnot(None),
+            db.func.trim(Student.faculty) != "",
+        ).distinct().count(),
+    }
+    return render_template("index.html", home_stats=home_stats)
+
+
+@app.route("/register", methods=["GET", "POST"])
+def register():
+    if request.method == "POST":
+        email = request.form.get("email", "").strip().lower()
+        password = request.form.get("password", "")
+        confirm_password = request.form.get("confirm_password", "")
+        student_name = request.form.get("name", "").strip()
+
+        if not student_name or len(student_name) > 150:
+            flash("Enter your full name.", "error")
+        elif len(email) > 254 or not EMAIL_PATTERN.fullmatch(email):
+            flash("Enter a valid email address.", "error")
+        elif User.query.filter(db.func.lower(User.email) == email).first():
+            flash("This email address is already registered.", "error")
+        elif len(password) < 8:
+            flash("Password must contain at least 8 characters.", "error")
+        elif password != confirm_password:
+            flash("The passwords do not match.", "error")
+        else:
+            user = User(
+                username=f"student-{uuid.uuid4().hex}",
+                email=email,
+                password_hash=generate_password_hash(password)
+            )
+            user.student = Student(name=student_name)
+
+            db.session.add(user)
+            try:
+                db.session.commit()
+            except IntegrityError:
+                db.session.rollback()
+                if User.query.filter(db.func.lower(User.email) == email).first():
+                    flash("This email address is already registered.", "error")
+                    return render_template("register.html")
+                app.logger.exception("Student registration failed.")
+                raise
+            session.clear()
+            session["user_id"] = user.id
+            flash("Account created. Complete your profile.", "success")
+            return redirect(url_for("profile"))
+
+    return render_template("register.html")
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if request.method == "POST":
+        identity = request.form.get("email", "").strip()
+        if not identity:
+            identity = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+
+        user = User.query.filter(
+            db.func.lower(User.email) == identity.lower()
+        ).first()
+        if not user:
+            user = User.query.filter_by(
+                username=identity,
+                email=None,
+            ).first()
+
+        if (
+            user
+            and user.role == "student"
+            and user.student
+            and user.student.is_deleted
+        ):
+            flash(
+                "This student profile has been deleted by authorized college staff. Contact the college office for assistance.",
+                "error",
+            )
+        elif (
+            user
+            and user.is_active
+            and user.role == "student"
+            and check_password_hash(user.password_hash, password)
+        ):
+            session.clear()
+            session["user_id"] = user.id
+            flash("Login successful.", "success")
+            return redirect(url_for("profile"))
+
+        flash("Invalid email or password.", "error")
+
+    return render_template("login.html", teacher_mode=False)
+
+
+@app.route("/teacher/login", methods=["GET", "POST"])
+@app.route("/admin/login", methods=["GET", "POST"], endpoint="admin_login")
+def teacher_login():
+    if request.method == "POST":
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        user = User.query.filter_by(username=username).first()
+        role_allowed = (
+            user.role == "admin"
+            if request.endpoint == "admin_login"
+            else user.role == "teacher"
+        ) if user else False
+        if (
+            role_allowed
+            and user.is_active
+            and check_password_hash(user.password_hash, password)
+        ):
+            session.clear()
+            session["user_id"] = user.id
+            flash("Login successful.", "success")
+            return redirect(
+                url_for("admin_dashboard" if user.role == "admin" else "teacher_dashboard")
+            )
+
+        flash(
+            "Invalid admin username or password."
+            if request.endpoint == "admin_login"
+            else "Invalid teacher username or password.",
+            "error",
+        )
+
+    return render_template(
+        "login.html",
+        teacher_mode=True,
+        admin_mode=request.endpoint == "admin_login",
+    )
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("home"))
+
+
+# --------------------------------------------------
+# Student dashboard and profile
+# --------------------------------------------------
+
+@app.route("/dashboard")
+def dashboard():
+    user = login_required()
+    if not user:
+        return redirect(url_for("login"))
+
+    if is_teacher(user):
+        return redirect(
+            url_for("admin_dashboard" if user.role == "admin" else "teacher_dashboard")
+        )
+
+    if user.role != "student":
+        flash("Student access only.", "error")
+        return redirect(url_for("home"))
+
+    return redirect(url_for("profile"))
+
+
+@app.route("/profile", methods=["GET", "POST"])
+def profile():
+    user = login_required()
+    if not user:
+        return redirect(url_for("login"))
+
+    if user.role != "student":
+        return redirect(url_for("admin_dashboard"))
+
+    student = user.student
+    if not student:
+        student = Student(name="")
+        user.student = student
+
+    records = (
+        SACRecord.query
+        .filter_by(student_id=student.id)
+        .order_by(SACRecord.created_at.desc())
+        .all()
+    )
+
+    if request.method == "POST":
+        form_values = {
+            field: (
+                request.form.get(field, student.aadhaar_number or "")
+                if field == "aadhaar_number"
+                else request.form.get(field, "").strip()
+            )
+            for field in PROFILE_FIELDS
+        }
+        # Preserve and migrate older profile submissions that predate the dropdowns.
+        if form_values["faculty"] not in FACULTIES:
+            form_values["faculty"] = "B.Sc."
+        if not form_values["faculty"]:
+            form_values["faculty"] = student.faculty if student.faculty in FACULTIES else "B.Sc."
+        if not form_values["class_name"]:
+            form_values["class_name"] = (
+                student.class_name
+                if student.class_name in FACULTY_CLASSES.get(form_values["faculty"], ())
+                else FACULTY_CLASSES[form_values["faculty"]][0]
+            )
+        if form_values["class_name"] not in FACULTY_CLASSES.get(form_values["faculty"], ()):
+            form_values["class_name"] = FACULTY_CLASSES[form_values["faculty"]][0]
+        upload = request.files.get("student_photo")
+        has_upload = bool(upload and upload.filename)
+        photo_available = bool(
+            has_upload
+            or (
+                student_has_photo(student)
+                and request.form.get("remove_photo") != "1"
+            )
+        )
+        require_photo = request.args.get("complete") == "1"
+        field_errors = validate_profile_values(
+            form_values, photo_available, require_photo=require_photo, student=student
+        )
+        try:
+            if has_upload:
+                validate_image_upload(upload)
+        except ImageValidationError as error:
+            field_errors["student_photo"] = str(error)
+
+        if field_errors:
+            completion_errors = validate_profile_values(
+                form_values,
+                photo_available,
+                require_photo=True,
+                student=student,
+            )
+            return render_template(
+                "profile.html",
+                student=student,
+                form_values=form_values,
+                field_errors=field_errors,
+                photo_available=photo_available,
+                require_photo=require_photo,
+                completion_errors=completion_errors,
+                profile_field_labels=PROFILE_FIELD_LABELS,
+                records=records,
+            )
+
+        old_photo = student.photo_filename
+        new_photo = save_uploaded_image(upload) if has_upload else None
+        for field in PROFILE_FIELDS:
+            setattr(student, field, form_values[field])
+
+        if new_photo:
+            student.photo_filename = new_photo
+        elif request.form.get("remove_photo") == "1":
+            student.photo_filename = None
+
+        try:
+            db.session.commit()
+        except SQLAlchemyError:
+            db.session.rollback()
+            if new_photo:
+                remove_sac_image(new_photo)
+            raise
+
+        if (
+            old_photo
+            and old_photo != student.photo_filename
+            and not SACRecord.query.filter_by(student_photo=old_photo).first()
+        ):
+            remove_sac_image(old_photo)
+        completion_errors = validate_profile_values(
+            profile_form_values(student),
+            student_has_photo(student),
+            require_photo=True,
+            student=student,
+        )
+        if completion_errors:
+            flash(
+                "Profile saved. Complete the missing required information and upload your photo to create a SAC Card.",
+                "success",
+            )
+        else:
+            flash(
+                "Profile completed successfully! You can now create your SAC Card.",
+                "success",
+            )
+        section_id = (
+            "profile-completion-title"
+            if completion_errors
+            else "create-sac-card-title"
+        )
+        return redirect(url_for("profile", _anchor=section_id))
+
+    form_values = profile_form_values(student)
+    field_errors = {}
+    require_photo = request.args.get("complete") == "1"
+    if require_photo:
+        field_errors = validate_profile_values(
+            form_values,
+            student_has_photo(student),
+            require_photo=True,
+            student=user.student,
+        )
+    completion_errors = validate_profile_values(
+        form_values,
+        student_has_photo(student),
+        require_photo=True,
+        student=student,
+    )
+    return render_template(
+        "profile.html",
+        student=student,
+        form_values=form_values,
+        field_errors=field_errors,
+        photo_available=student_has_photo(student),
+        require_photo=require_photo,
+        completion_errors=completion_errors,
+        profile_field_labels=PROFILE_FIELD_LABELS,
+        records=records,
+    )
+
+
+@app.route("/profile/photo")
+def profile_photo():
+    user = login_required()
+    if not user:
+        return redirect(url_for("login"))
+    if user.role != "student" or not user.student:
+        abort(404)
+    filename = student_photo_filename(user.student)
+    if not filename:
+        abort(404)
+    return send_from_directory(
+        SAC_UPLOAD_DIR, filename, max_age=0
+    )
+
+
+# --------------------------------------------------
+# SAC creation and academic details
+# --------------------------------------------------
+
+@app.route("/sac/new", methods=["GET", "POST"])
+def new_sac():
+    user = login_required()
+    if not user:
+        return redirect(url_for("login"))
+
+    if user.role != "student":
+        return redirect(url_for("admin_dashboard"))
+
+    if not user.student:
+        user.student = Student(name="")
+        db.session.commit()
+
+    profile_errors = validate_profile_values(
+        profile_form_values(user.student),
+        student_has_photo(user.student),
+        require_photo=True,
+        student=user.student,
+    )
+    if profile_errors:
+        flash("Complete the highlighted personal information and upload a photo first.", "error")
+        return redirect(url_for("profile", complete="1"))
+
+    try:
+        academic_year_options = {current_academic_year()}
+        academic_year_options.update(
+            year for (year,) in db.session.query(SACRecord.academic_year)
+            .filter_by(student_id=user.student.id)
+            .distinct()
+            .all()
+            if year
+        )
+    except SQLAlchemyError:
+        db.session.rollback()
+        app.logger.exception(
+            "Could not load academic years for the student SAC creation form."
+        )
+        raise
+    academic_year_options = sorted(academic_year_options, reverse=True)
+
+    if request.method == "POST":
+        form_values = {
+            "academic_year": request.form.get("academic_year", "").strip(),
+            "semester": request.form.get("semester", "").strip(),
+            "faculty": request.form.get("faculty", "").strip(),
+            "class_name": request.form.get("class_name", "").strip(),
+        }
+        if not form_values["faculty"]:
+            form_values["faculty"] = (
+                user.student.faculty if user.student.faculty in FACULTIES else "B.Sc."
+            )
+        if form_values["faculty"] not in FACULTIES:
+            form_values["faculty"] = "B.Sc."
+        if not form_values["class_name"]:
+            form_values["class_name"] = (
+                user.student.class_name
+                if user.student.class_name in FACULTY_CLASSES.get(form_values["faculty"], ())
+                else FACULTY_CLASSES[form_values["faculty"]][0]
+            )
+        if form_values["class_name"] not in FACULTY_CLASSES.get(form_values["faculty"], ()):
+            form_values["class_name"] = FACULTY_CLASSES[form_values["faculty"]][0]
+        field_errors = {}
+        if not form_values["academic_year"]:
+            field_errors["academic_year"] = "Please enter the academic year."
+        elif len(form_values["academic_year"]) > 20:
+            field_errors["academic_year"] = "Academic year must be 20 characters or fewer."
+        elif form_values["academic_year"] not in academic_year_options:
+            field_errors["academic_year"] = "Please choose an available academic year."
+        if form_values["semester"] not in SAC_CARD_CREATION_SEMESTERS:
+            field_errors["semester"] = "Please choose a semester from I to VI."
+        if form_values["faculty"] not in FACULTIES:
+            field_errors["faculty"] = "Please choose a valid faculty."
+        if form_values["class_name"] not in FACULTY_CLASSES.get(form_values["faculty"], ()):
+            field_errors["class_name"] = "Please choose a valid class."
+        if field_errors:
+            return render_template(
+                "new_sac.html",
+                form_values=form_values,
+                field_errors=field_errors,
+                semesters=SAC_CARD_CREATION_SEMESTERS,
+                faculties=FACULTIES,
+                academic_year_options=academic_year_options,
+            )
+
+        try:
+            existing_record = existing_sac_card(
+                user.student.id,
+                form_values["academic_year"],
+                form_values["semester"],
+            )
+        except SQLAlchemyError:
+            db.session.rollback()
+            app.logger.exception(
+                "Could not check for a duplicate student SAC card."
+            )
+            raise
+        if existing_record:
+            flash(
+                f"A SAC card for {form_values['academic_year']} "
+                f"{form_values['semester']} already exists.",
+                "error",
+            )
+            return redirect(url_for("profile"))
+
+        record = SACRecord(
+            student_id=user.student.id,
+            academic_year=form_values["academic_year"],
+            semester=form_values["semester"],
+            course_name=form_values["faculty"],
+            student_photo=student_photo_filename(user.student),
+        )
+        user.student.faculty = form_values["faculty"]
+        user.student.class_name = form_values["class_name"]
+
+        db.session.add(record)
+        try:
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            try:
+                existing_record = existing_sac_card(
+                    user.student.id,
+                    form_values["academic_year"],
+                    form_values["semester"],
+                )
+            except SQLAlchemyError:
+                db.session.rollback()
+                app.logger.exception(
+                    "Could not verify the student SAC card after a database conflict."
+                )
+                raise
+            if existing_record:
+                flash(
+                    f"A SAC card for {form_values['academic_year']} "
+                    f"{form_values['semester']} already exists.",
+                    "error",
+                )
+                return redirect(url_for("profile"))
+            app.logger.exception("Could not save the requested student SAC card.")
+            flash(
+                "The SAC card could not be saved because of a database conflict.",
+                "error",
+            )
+            return redirect(url_for("new_sac"))
+        except SQLAlchemyError:
+            db.session.rollback()
+            app.logger.exception("Could not save the requested student SAC card.")
+            flash(
+                "The SAC card could not be saved. Please try again or contact support.",
+                "error",
+            )
+            return redirect(url_for("new_sac"))
+        flash(
+            f"Created a new SAC card for {record.academic_year} {record.semester}.",
+            "success",
+        )
+        return redirect(url_for("edit_sac", sac_id=record.id))
+
+    return render_template(
+        "new_sac.html",
+        form_values={
+            "academic_year": current_academic_year(),
+            "semester": SAC_CARD_CREATION_SEMESTERS[0],
+            "faculty": user.student.faculty,
+            "class_name": user.student.class_name,
+        },
+        field_errors={},
+        semesters=SAC_CARD_CREATION_SEMESTERS,
+        faculties=FACULTIES,
+        academic_year_options=academic_year_options,
+    )
+
+
+@app.route("/sac/<int:sac_id>/edit", methods=["GET", "POST"])
+def edit_sac(sac_id):
+    user = login_required()
+    if not user:
+        return redirect(url_for("login"))
+
+    record = db.session.get(SACRecord, sac_id)
+
+    if not owns_record(user, record):
+        flash("Record not found or access denied.", "error")
+        return redirect(url_for("profile"))
+
+    if record.status not in {"Draft", "Correction Required", "Rejected"}:
+        flash("This SAC is locked while it awaits teacher review or after approval.", "error")
+        return redirect(url_for("profile"))
+
+    if request.method == "POST":
+        form_values = {
+            field: request.form.get(field, "").strip()
+            for field in ACADEMIC_FIELDS
+        }
+        form_values["conversion_type"] = request.form.get(
+            "conversion_type", ""
+        ).strip()
+        field_errors = validate_academic_values(form_values, record.category)
+        uploads = {}
+        try:
+            for field in IMAGE_COLUMNS.values():
+                upload = request.files.get(field)
+                if upload and upload.filename:
+                    validate_image_upload(upload)
+                    uploads[field] = upload
+        except ImageValidationError as error:
+            field_errors["student_signature"] = str(error)
+
+        if field_errors:
+            return render_template(
+                "academic.html",
+                record=record,
+                form_values=form_values,
+                field_errors=field_errors,
+            )
+
+        for field in ACADEMIC_FIELDS:
+            setattr(record, field, form_values[field])
+
+        old_images = []
+        new_images = []
+        try:
+            for image_type, field in IMAGE_COLUMNS.items():
+                if request.form.get(f"remove_{image_type}") == "1":
+                    old_filename = getattr(record, field)
+                    if old_filename:
+                        old_images.append(old_filename)
+                    setattr(record, field, None)
+
+                if field in uploads:
+                    upload = uploads[field]
+                    old_filename = getattr(record, field)
+                    if old_filename:
+                        old_images.append(old_filename)
+                    filename = save_uploaded_image(upload)
+                    new_images.append(filename)
+                    setattr(record, field, filename)
+        except OSError:
+            for filename in new_images:
+                remove_sac_image(filename)
+            raise
+
+        try:
+            db.session.commit()
+        except SQLAlchemyError:
+            db.session.rollback()
+            for filename in new_images:
+                remove_sac_image(filename)
+            raise
+
+        for filename in set(old_images):
+            remove_sac_image(filename)
+
+        flash("SAC details saved.", "success")
+        return redirect(url_for("edit_sac", sac_id=record.id))
+
+    form_values = academic_form_values(record)
+    field_errors = {}
+    if request.args.get("complete") == "1":
+        field_errors = validate_academic_values(form_values, record.category)
+    return render_template(
+        "academic.html",
+        record=record,
+        form_values=form_values,
+        field_errors=field_errors,
+    )
+
+
+@app.route("/sac/<int:sac_id>/image/<image_type>")
+def sac_image(sac_id, image_type):
+    user = login_required()
+    if not user:
+        return redirect(url_for("login"))
+
+    record = db.session.get(SACRecord, sac_id)
+    if not can_access_record(user, record):
+        abort(404)
+
+    if image_type == "photo":
+        filename = student_photo_filename(record.student) or record.student_photo
+    elif image_type in IMAGE_COLUMNS:
+        filename = getattr(record, IMAGE_COLUMNS[image_type])
+    else:
+        abort(404)
+
+    if not filename:
+        abort(404)
+
+    return send_from_directory(SAC_UPLOAD_DIR, filename, max_age=0)
+
+
+# --------------------------------------------------
+# Subject basket entry V1 to V6
+# --------------------------------------------------
+
+@app.route("/sac/<int:sac_id>/subjects", methods=["GET", "POST"])
+def subjects(sac_id):
+    user = login_required()
+    if not user:
+        return redirect(url_for("login"))
+
+    record = db.session.get(SACRecord, sac_id)
+
+    if not owns_record(user, record):
+        flash("Record not found or access denied.", "error")
+        return redirect(url_for("profile"))
+
+    if record.status not in {"Draft", "Correction Required", "Rejected"}:
+        flash("This SAC is locked while it awaits teacher review or after approval.", "error")
+        return redirect(url_for("sac_preview", sac_id=record.id))
+
+    if validate_academic_values(academic_form_values(record), record.category):
+        flash("Complete the required academic information before continuing.", "error")
+        return redirect(url_for("edit_sac", sac_id=record.id, complete="1"))
+
+    if request.method == "POST":
+        entries = []
+        seen_ids = set()
+        existing_subjects = {subject.id: subject for subject in record.subjects}
+
+        for i in range(1, 13):
+            name = request.form.get(f"name_{i}", "").strip()
+            vertical = request.form.get(f"vertical_{i}", "V1").strip()
+            subject_id = request.form.get(f"subject_id_{i}", "").strip()
+            subject = None
+
+            if subject_id:
+                try:
+                    subject_id = int(subject_id)
+                except ValueError:
+                    flash("Invalid subject entry.", "error")
+                    return redirect(url_for("subjects", sac_id=record.id))
+
+                subject = existing_subjects.get(subject_id)
+                if not subject or subject_id in seen_ids:
+                    flash("Invalid subject entry.", "error")
+                    return redirect(url_for("subjects", sac_id=record.id))
+                seen_ids.add(subject_id)
+
+            if name and vertical not in VERTICALS:
+                flash("Choose a valid subject vertical.", "error")
+                return redirect(url_for("subjects", sac_id=record.id))
+
+            entries.append(
+                (
+                    subject,
+                    name,
+                    vertical,
+                    request.form.get(f"course_{i}", "").strip(),
+                    request.form.get(f"credits_{i}", "").strip(),
+                )
+            )
+
+        for subject, name, vertical, course_code, credits in entries:
+            if not name:
+                if subject:
+                    db.session.delete(subject)
+                continue
+
+            if not subject:
+                subject = StudentSubject(
+                    sac_id=record.id,
+                    vertical=vertical,
+                    name=name,
+                )
+                db.session.add(subject)
+
+            subject.vertical = vertical
+            subject.name = name
+            subject.course_code = course_code
+            subject.credits = credits
+
+        db.session.commit()
+        flash("Subject entries saved.", "success")
+        return redirect(url_for("sac_preview", sac_id=record.id))
+
+    return render_template("subjects.html", record=record)
+
+
+# --------------------------------------------------
+# SAC preview, submission and printing
+# --------------------------------------------------
+
+@app.route("/sac/<int:sac_id>/preview")
+def sac_preview(sac_id):
+    user = login_required()
+    if not user:
+        return redirect(url_for("login"))
+
+    record = db.session.get(SACRecord, sac_id)
+
+    if not can_access_record(user, record):
+        flash("Record not found or access denied.", "error")
+        return redirect(url_for("profile"))
+
+    return render_template("sac_preview.html", record=record)
+
+
+@app.route("/sac/<int:sac_id>/status")
+def sac_status(sac_id):
+    user = login_required()
+    if not user:
+        return jsonify({"error": "Authentication required."}), 401
+
+    record = db.session.get(SACRecord, sac_id)
+    if not can_access_record(user, record):
+        return jsonify({"error": "Record not found."}), 404
+
+    return jsonify({
+        "status": record.status,
+        "label": STATUS_LABELS.get(record.status, record.status),
+        "remarks": record.remarks or "",
+        "submitted_at": format_status_datetime(
+            record.submitted_at
+            or (record.created_at if record.status != "Draft" else None)
+        ),
+        "approved_at": format_status_datetime(
+            record.approved_at
+            or (record.teacher_approved_at if record.status == "Teacher Approved" else None)
+        ),
+        "rejected_at": format_status_datetime(record.rejected_at),
+        "rejected_by": (
+            record.rejected_by.username if record.rejected_by else ""
+        ),
+    })
+
+
+@app.route("/sac/<int:sac_id>/submit", methods=["POST"])
+def submit_sac(sac_id):
+    user = login_required()
+    if not user:
+        return redirect(url_for("login"))
+
+    record = db.session.get(SACRecord, sac_id)
+
+    if (
+        user.role != "student"
+        or not user.student
+        or not record
+        or record.student_id != user.student.id
+    ):
+        flash("Record not found or access denied.", "error")
+        return redirect(url_for("profile"))
+
+    if record.status not in {"Draft", "Correction Required", "Rejected"}:
+        flash("This application cannot be resubmitted in its current status.", "error")
+        return redirect(url_for("profile"))
+
+    profile_errors = validate_profile_values(
+        profile_form_values(user.student),
+        student_has_photo(user.student),
+        require_photo=True,
+        student=user.student,
+    )
+    if profile_errors:
+        flash("Complete the highlighted personal information and upload a photo first.", "error")
+        return redirect(url_for("profile", complete="1"))
+
+    academic_errors = validate_academic_values(
+        academic_form_values(record), record.category
+    )
+    if academic_errors:
+        flash("Complete the highlighted academic information before submitting.", "error")
+        return redirect(url_for("edit_sac", sac_id=record.id, complete="1"))
+
+    record.status = "Submitted"
+    record.approved_by_id = None
+    record.approved_at = None
+    record.submitted_at = datetime.now(timezone.utc)
+    db.session.commit()
+
+    flash("SAC submitted for verification.", "success")
+    return redirect(url_for("profile"))
+
+
+@app.route("/sac/<int:sac_id>/download")
+@app.route("/download-sample-sac/<int:sac_id>")
+def download_sac(sac_id):
+    user = login_required()
+    if not user:
+        return redirect(url_for("login"))
+
+    record = db.session.get(SACRecord, sac_id)
+
+    if not can_access_record(user, record):
+        return redirect(url_for("profile"))
+
+    buffer = BytesIO()
+    styles = getSampleStyleSheet()
+    styles["Title"].alignment = TA_CENTER
+    styles["Title"].textColor = colors.HexColor("#174f35")
+    styles["Heading2"].textColor = colors.HexColor("#174f35")
+    styles["Heading3"].textColor = colors.HexColor("#174f35")
+    document = SimpleDocTemplate(
+        buffer,
+        pagesize=A4,
+        rightMargin=28,
+        leftMargin=28,
+        topMargin=24,
+        bottomMargin=28,
+        title=f"SAC Card - {record.student.name or 'Student'}",
+    )
+    story = []
+    student = record.student
+
+    logo_path = os.path.join(BASE_DIR, "static", "images", "college_logo.png")
+    logo = RLImage(logo_path, width=82, height=82) if os.path.isfile(logo_path) else Paragraph("", styles["Normal"])
+    header_text = [
+        Paragraph(TRUST_NAME, ParagraphStyle(name="Trust", parent=styles["Normal"], fontSize=8, alignment=TA_CENTER)),
+        Paragraph(COLLEGE, ParagraphStyle(name="College", parent=styles["Title"], fontName="Helvetica-Bold", fontSize=15, leading=18, alignment=TA_CENTER)),
+        Paragraph(ADDRESS, ParagraphStyle(name="Address", parent=styles["Normal"], fontSize=8, alignment=TA_CENTER)),
+        Spacer(1, 4),
+        Paragraph("STUDENT ACADEMIC CARD / SAC MEMBERSHIP CARD",
+                  ParagraphStyle(name="CardTitle", parent=styles["Heading2"], fontSize=12, alignment=TA_CENTER)),
+    ]
+    header = Table([[logo, header_text]], colWidths=[92, 395], hAlign="CENTER")
+    header.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("BOX", (0, 0), (-1, -1), 1, colors.HexColor("#174f35")),
+        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#f7faf8")),
+        ("LEFTPADDING", (0, 0), (-1, -1), 8),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+        ("TOPPADDING", (0, 0), (-1, -1), 8),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+    ]))
+    story.append(header)
+    story.append(Spacer(1, 8))
+
+    photo_filename = student_photo_filename(student) or record.student_photo
+    photo = None
+    if photo_filename:
+        photo_path = os.path.join(SAC_UPLOAD_DIR, photo_filename)
+        if os.path.isfile(photo_path):
+            with PILImage.open(photo_path) as pil_image:
+                width, height = pil_image.size
+            target_w, target_h = 82, 104
+            scale = min(target_w / width, target_h / height)
+            photo = RLImage(photo_path, width=width * scale, height=height * scale)
+    if photo is None:
+        photo = Paragraph("Photo", ParagraphStyle(name="PhotoPlaceholder", parent=styles["Normal"], alignment=TA_CENTER))
+
+    card_no = f"SAC-{record.academic_year.replace('-', '')}-{record.id:05d}"
+    personal_pairs = [
+        ("SAC Card Number", card_no),
+        ("Student Full Name", student.name or "-"),
+        ("Marathi Name", student.devanagari_name or "-"),
+        ("Father Name", student.father_name or "-"),
+        ("Mother Name", student.mother_name or "-"),
+        ("Date of Birth", student.date_of_birth or "-"),
+        ("Gender", student.gender or "-"),
+        ("Email", student.user.email or "-"),
+        ("Mobile Number", student.mobile or "-"),
+        ("Address", student.address or "-"),
+    ]
+    personal_rows = []
+    for label, value in personal_pairs:
+        personal_rows.append([
+            Paragraph(label, ParagraphStyle(name="Label", parent=styles["Normal"], fontName="Helvetica-Bold", textColor=colors.HexColor("#174f35"), fontSize=8)),
+            sac_pdf_value_paragraph(value, styles, fontSize=9),
+        ])
+    personal_table = Table(personal_rows, colWidths=[112, 278], repeatRows=0)
+    personal_table.setStyle(TableStyle([
+        ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#a9b9af")),
+        ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#edf4f0")),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+    ]))
+    photo_cell = Table([
+        [photo],
+        [Paragraph("STUDENT PHOTOGRAPH", ParagraphStyle(name="PhotoCaption", parent=styles["Normal"], fontSize=7, alignment=TA_CENTER))],
+    ], colWidths=[96], rowHeights=[112, 18])
+    photo_cell.setStyle(TableStyle([
+        ("BOX", (0, 0), (-1, 0), 1, colors.HexColor("#174f35")),
+        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+    ]))
+    profile_section = Table([[personal_table, photo_cell]], colWidths=[405, 108])
+    profile_section.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 4)]))
+    story.append(profile_section)
+    story.append(Spacer(1, 8))
+
+    story.append(Paragraph("Academic Information", styles["Heading2"]))
+    academic_pairs = [
+        ("College", COLLEGE),
+        ("Faculty / Stream", student.faculty or "-"),
+        ("Course Name", record.course_name or student.faculty or "-"),
+        ("Class / Academic Year", student.class_name or "-"),
+        ("Semester", record.semester),
+        ("Division", record.division or "-"),
+        ("Roll Number", student.roll_no or "-"),
+        ("SPPU PRN", student.prn or "-"),
+        ("Academic Year", record.academic_year),
+    ]
+    academic_rows = []
+    for index in range(0, len(academic_pairs), 2):
+        left = academic_pairs[index]
+        right = academic_pairs[index + 1] if index + 1 < len(academic_pairs) else ("", "")
+        academic_rows.append([
+            Paragraph(left[0], styles["Normal"]),
+            sac_pdf_value_paragraph(left[1], styles),
+            Paragraph(right[0], styles["Normal"]),
+            sac_pdf_value_paragraph(right[1], styles),
+        ])
+    academic_table = Table(academic_rows, colWidths=[82, 180, 82, 180])
+    academic_table.setStyle(TableStyle([
+        ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#a9b9af")),
+        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#fbfcfb")),
+        ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
+        ("FONTNAME", (2, 0), (2, -1), "Helvetica-Bold"),
+        ("TEXTCOLOR", (0, 0), (0, -1), colors.HexColor("#174f35")),
+        ("TEXTCOLOR", (2, 0), (2, -1), colors.HexColor("#174f35")),
+        ("FONTSIZE", (0, 0), (-1, -1), 8),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    story.append(academic_table)
+    story.append(Spacer(1, 8))
+
+    story.append(Paragraph("Academic Performance", styles["Heading2"]))
+    performance_rows = [
+        ["SGPA", "CGPA", "Percentage", "Grade"],
+        [
+            sac_pdf_table_value(value, styles)
+            for value in (
+                record.sgpa or record.cgpa_sgpa or "-",
+                record.cgpa or "-",
+                record.percentage or "-",
+                record.grade or "-",
+            )
+        ],
+    ]
+    performance = Table(performance_rows, colWidths=[130] * 4)
+    performance.setStyle(TableStyle([
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#174f35")),
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#174f35")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, -1), 9),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    story.append(performance)
+    story.append(Spacer(1, 8))
+
+    story.append(Paragraph("Subject Details", styles["Heading2"]))
+    subject_rows = [[
+        Paragraph("Subject Code", styles["Normal"]),
+        Paragraph("Subject Name", styles["Normal"]),
+        Paragraph("Type", styles["Normal"]),
+        Paragraph("Credits", styles["Normal"]),
+        Paragraph("Marks Obtained", styles["Normal"]),
+        Paragraph("Maximum Marks", styles["Normal"]),
+        Paragraph("Grade", styles["Normal"]),
+        Paragraph("Result", styles["Normal"]),
+    ]]
+    for subject in record.subjects:
+        subject_rows.append([
+            sac_pdf_table_value(value, styles)
+            for value in (
+                subject.course_code or subject.code or "-",
+                subject.name or "-",
+                VERTICALS.get(subject.vertical, subject.vertical),
+                subject.credits or "-",
+                subject.marks_obtained or "-",
+                subject.maximum_marks or "-",
+                subject.grade or "-",
+                subject.result or "-",
+            )
+        ])
+    if len(subject_rows) == 1:
+        subject_rows.append([
+            value
+            for value in ("-", "No subject data available", "-", "-", "-", "-", "-", "-")
+        ])
+    subject_table = LongTable(subject_rows, colWidths=[54, 122, 62, 38, 62, 62, 38, 56], repeatRows=1)
+    subject_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#174f35")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, -1), 7),
+        ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#91a59a")),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f3f7f5")]),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("ALIGN", (3, 1), (6, -1), "CENTER"),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    story.append(subject_table)
+    story.append(Spacer(1, 10))
+
+    signature = None
+    if record.student_signature:
+        signature_path = os.path.join(SAC_UPLOAD_DIR, record.student_signature)
+        if os.path.isfile(signature_path):
+            with PILImage.open(signature_path) as pil_image:
+                width, height = pil_image.size
+            scale = min(120 / width, 42 / height)
+            signature = RLImage(signature_path, width=width * scale, height=height * scale)
+    approval_text = STATUS_LABELS.get(record.status, record.status)
+    if record.status == "Approved":
+        approval_text = "Final Approved by Administrator"
+    elif record.status == "Teacher Approved":
+        approval_text = "Approved by Teacher - Pending Final Approval"
+    signature_table = Table([
+        [Paragraph("Student Signature", styles["Normal"]), Paragraph("Approval Status", styles["Normal"])],
+        [signature or Paragraph("-", styles["Normal"]), Paragraph(approval_text, styles["Normal"])],
+    ], colWidths=[260, 260])
+    signature_table.setStyle(TableStyle([
+        ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#174f35")),
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#edf4f0")),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    story.append(signature_table)
+
+    document.build(story)
+    pdf = buffer.getvalue()
+    buffer.close()
+    kind = "final" if record.status == "Approved" else "provisional"
+    return Response(
+        pdf,
+        mimetype="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="SAC-{kind}-{record.id}.pdf"'
+        },
+    )
+
+
+# --------------------------------------------------
+# Admin dashboard and SAC verification
+# --------------------------------------------------
+
+@app.route("/admin")
+def admin_dashboard():
+    user = login_required()
+    if not user:
+        return redirect(login_redirect_url())
+
+    if user.role != "admin":
+        abort(403)
+
+    return render_admin_applications("all")
+
+
+@app.route("/teacher/dashboard")
+def teacher_dashboard():
+    user = login_required()
+    if not user:
+        return redirect(login_redirect_url())
+    if user.role != "teacher":
+        abort(403)
+
+    search = request.args.get("q", "").strip()[:120]
+    page = max(1, request.args.get("page", 1, type=int) or 1)
+    query = staff_assignment_filter(
+        Student.query.join(User, Student.user_id == User.id), user
+    ).filter(Student.is_deleted.is_(False))
+    assigned_year = (user.assigned_academic_year or "").strip()
+    if assigned_year:
+        query = query.filter(Student.sac_records.any(SACRecord.academic_year == assigned_year))
+    if search:
+        term = f"%{search}%"
+        query = query.filter(or_(
+            Student.name.ilike(term),
+            User.email.ilike(term),
+            Student.prn.ilike(term),
+            Student.roll_no.ilike(term),
+        ))
+    pagination = query.order_by(Student.name, Student.id).paginate(
+        page=page, per_page=20, error_out=False
+    )
+    student_ids = [student.id for student in pagination.items]
+    latest_records = {}
+    approved_student_ids = set()
+    if student_ids:
+        records = SACRecord.query.filter(
+            SACRecord.student_id.in_(student_ids)
+        ).order_by(
+            SACRecord.created_at.desc().nulls_last(),
+            SACRecord.id.desc(),
+        ).all()
+        for record in records:
+            latest_records.setdefault(record.student_id, record)
+            if record.status == "Approved":
+                approved_student_ids.add(record.student_id)
+
+    return render_template(
+        "teacher_dashboard.html",
+        pagination=pagination,
+        latest_records=latest_records,
+        approved_student_ids=approved_student_ids,
+        search=search,
+    )
+
+
+@app.route("/teacher/students/<int:student_id>/delete", methods=["POST"])
+def delete_student_profile(student_id):
+    user = login_required()
+    if not user:
+        return redirect(login_redirect_url())
+    if user.role != "teacher":
+        abort(403)
+
+    student = db.session.get(Student, student_id)
+    if not student or student.is_deleted or not staff_can_access_student(user, student):
+        abort(404)
+
+    reason = request.form.get("deletion_reason", "").strip()
+    note = request.form.get("deletion_note", "").strip()
+    if reason not in STUDENT_DELETION_REASONS:
+        flash("Choose a valid reason before deleting this profile.", "error")
+        return redirect(url_for("teacher_dashboard"))
+    if reason == "Other" and not note:
+        flash("Enter a reason when selecting Other.", "error")
+        return redirect(url_for("teacher_dashboard"))
+    if len(note) > 1000:
+        flash("The deletion note must be 1,000 characters or fewer.", "error")
+        return redirect(url_for("teacher_dashboard"))
+
+    records = SACRecord.query.filter_by(student_id=student.id).all()
+    has_approved_card = any(record.status == "Approved" for record in records)
+    if has_approved_card and request.form.get("confirm_approved") != "yes":
+        flash("Confirm the approved SAC card deletion before continuing.", "error")
+        return redirect(url_for("teacher_dashboard"))
+
+    now = datetime.now(timezone.utc)
+    student.is_deleted = True
+    student.deleted_at = now
+    student.deleted_by_id = user.id
+    student.deletion_reason = reason
+    student.deletion_note = note if reason == "Other" else None
+    student.user.is_active = False
+
+    db.session.add(StudentDeletionLog(
+        student_id=student.id,
+        student_name=student.name or student.user.username,
+        student_email=student.user.email,
+        student_prn=student.prn,
+        faculty=student.faculty or "",
+        class_name=student.class_name or "",
+        teacher_id=user.id,
+        teacher_username=user.username,
+        deletion_reason=reason,
+        deletion_note=note if reason == "Other" else None,
+        deleted_at=now,
+        sac_record_count=len(records),
+        sac_card_statuses=", ".join(record.status for record in records),
+        had_photo=bool(student.photo_filename or any(record.student_photo for record in records)),
+        had_signature=any(record.student_signature for record in records),
+        related_subject_count=sum(len(record.subjects) for record in records),
+    ))
+    db.session.commit()
+    flash("Student profile was archived and removed from active records.", "success")
+    return redirect(url_for("teacher_dashboard"))
+
+
+def render_admin_applications(status_filter):
+    if status_filter not in APPLICATION_FILTERS:
+        abort(400)
+
+    search = request.args.get("q", "").strip()[:120]
+    selected_academic_year = request.args.get("academic_year", "").strip()[:20]
+    selected_semester = request.args.get("semester", "").strip()
+    if selected_semester and selected_semester not in SEMESTERS:
+        selected_semester = ""
+    page = max(1, request.args.get("page", 1, type=int) or 1)
+    query = (
+        db.session.query(Student, SACRecord)
+        .join(User, Student.user_id == User.id)
+        .outerjoin(SACRecord, SACRecord.student_id == Student.id)
+        .filter(Student.is_deleted.is_(False))
+    )
+    staff = current_user()
+    assigned_year = (getattr(staff, "assigned_academic_year", None) or "").strip()
+    query = staff_assignment_filter(query, staff)
+    if assigned_year:
+        query = query.filter(SACRecord.academic_year == assigned_year)
+    if selected_academic_year:
+        query = query.filter(SACRecord.academic_year == selected_academic_year)
+    if selected_semester:
+        query = query.filter(SACRecord.semester == selected_semester)
+    if APPLICATION_FILTERS[status_filter]:
+        query = query.filter(SACRecord.status.in_(APPLICATION_FILTERS[status_filter]))
+    if search:
+        term = f"%{search}%"
+        query = query.filter(or_(
+            Student.name.ilike(term),
+            User.email.ilike(term),
+            Student.faculty.ilike(term),
+            Student.class_name.ilike(term),
+            Student.roll_no.ilike(term),
+        ))
+
+    pagination = query.order_by(
+        SACRecord.created_at.desc().nulls_last(),
+        Student.id.desc(),
+    ).paginate(page=page, per_page=20, error_out=False)
+    scoped_students = staff_assignment_filter(Student.query, staff).filter(
+        Student.is_deleted.is_(False)
+    )
+    scoped_records = staff_assignment_filter(
+        SACRecord.query.join(Student), staff
+    ).filter(Student.is_deleted.is_(False))
+    if assigned_year:
+        scoped_records = scoped_records.filter(SACRecord.academic_year == assigned_year)
+    available_years = [
+        year for (year,) in scoped_records.with_entities(
+            SACRecord.academic_year
+        ).distinct().order_by(SACRecord.academic_year).all()
+        if year
+    ]
+    existing_semesters = {
+        semester for (semester,) in scoped_records.with_entities(
+            SACRecord.semester
+        ).distinct().all()
+        if semester
+    }
+    semester_options = [
+        semester for semester in SEMESTERS if semester in existing_semesters
+    ]
+    semester_options.extend(sorted(existing_semesters.difference(SEMESTERS)))
+    if not semester_options:
+        semester_options = list(SEMESTERS)
+
+    if selected_academic_year:
+        scoped_records = scoped_records.filter(
+            SACRecord.academic_year == selected_academic_year
+        )
+    if selected_semester:
+        scoped_records = scoped_records.filter(
+            SACRecord.semester == selected_semester
+        )
+    stats = {
+        "students": scoped_students.count(),
+        "applications": scoped_records.count(),
+        "pending": scoped_records.filter(SACRecord.status.in_(PENDING_STATUSES)).count(),
+        "approved": scoped_records.filter(SACRecord.status == "Approved").count(),
+        "rejected": scoped_records.filter(SACRecord.status == "Rejected").count(),
+    }
+    return render_template(
+        "admin_dashboard.html",
+        pagination=pagination,
+        stats=stats,
+        search=search,
+        selected_status=status_filter,
+        academic_years=available_years,
+        selected_academic_year=selected_academic_year,
+        semesters=semester_options,
+        selected_semester=selected_semester,
+    )
+
+
+@app.route("/admin/applications")
+def admin_applications():
+    user = login_required()
+    if not user:
+        return redirect(login_redirect_url())
+    if not is_teacher(user):
+        abort(403)
+    status_filter = request.args.get("status", "all").lower()
+    return render_admin_applications(status_filter)
+
+
+@app.route("/admin/students")
+def admin_students():
+    user = login_required()
+    if not user:
+        return redirect(login_redirect_url())
+    if not is_teacher(user):
+        abort(403)
+
+    search = request.args.get("q", "").strip()[:120]
+    page = max(1, request.args.get("page", 1, type=int) or 1)
+    query = Student.query.join(User, Student.user_id == User.id)
+    query = query.filter(Student.is_deleted.is_(False))
+    assigned_year = (getattr(user, "assigned_academic_year", None) or "").strip()
+    query = staff_assignment_filter(query, user)
+    if assigned_year:
+        query = query.filter(Student.sac_records.any(SACRecord.academic_year == assigned_year))
+    if search:
+        term = f"%{search}%"
+        query = query.filter(or_(
+            Student.name.ilike(term),
+            User.email.ilike(term),
+            Student.faculty.ilike(term),
+            Student.class_name.ilike(term),
+            Student.roll_no.ilike(term),
+        ))
+    pagination = query.order_by(Student.name, Student.id).paginate(
+        page=page, per_page=20, error_out=False
+    )
+    student_ids = [student.id for student in pagination.items]
+    latest_records = {}
+    record_counts = {}
+    if student_ids:
+        records = SACRecord.query.filter(
+            SACRecord.student_id.in_(student_ids)
+        ).order_by(
+            SACRecord.created_at.desc().nulls_last(),
+            SACRecord.id.desc(),
+        ).all()
+        for record in records:
+            latest_records.setdefault(record.student_id, record)
+            record_counts[record.student_id] = (
+                record_counts.get(record.student_id, 0) + 1
+            )
+
+    return render_template(
+        "admin_students.html",
+        pagination=pagination,
+        latest_records=latest_records,
+        record_counts=record_counts,
+        search=search,
+    )
+
+
+@app.route("/admin/sac/new", methods=["GET", "POST"])
+def admin_new_sac():
+    user = login_required()
+    if not user:
+        return redirect(login_redirect_url())
+    if user.role != "admin":
+        abort(403)
+
+    students = staff_assignment_filter(
+        Student.query.join(User, Student.user_id == User.id),
+        user,
+    ).filter(
+        Student.is_deleted.is_(False),
+        User.is_active.is_(True),
+    ).order_by(Student.name, Student.id).all()
+    student_options = {str(student.id): student for student in students}
+    assigned_year = (user.assigned_academic_year or "").strip()
+    existing_years = {
+        year for (year,) in SACRecord.query.join(Student).filter(
+            Student.id.in_([student.id for student in students]),
+            Student.is_deleted.is_(False),
+        ).with_entities(SACRecord.academic_year).distinct().all()
+        if year
+    }
+    academic_year_options = (
+        [assigned_year]
+        if assigned_year
+        else sorted(existing_years | {current_academic_year()}, reverse=True)
+    )
+    field_errors = {}
+    existing_record = None
+
+    raw_student_id = (
+        request.form.get("student_id", "").strip()
+        if request.method == "POST"
+        else request.args.get("student_id", "").strip()
+    )
+    selected_student = None
+    if raw_student_id:
+        if not raw_student_id.isdecimal():
+            if request.method == "GET":
+                abort(404)
+            field_errors["student_id"] = "Choose a valid active student."
+        else:
+            selected_student = student_options.get(raw_student_id)
+            if not selected_student:
+                abort(404)
+    elif request.method == "POST":
+        field_errors["student_id"] = "Choose a student."
+
+    if request.method == "POST":
+        academic_year = request.form.get("academic_year", "").strip()
+        semester = request.form.get("semester", "").strip()
+    else:
+        latest_record = None
+        if selected_student:
+            latest_record = SACRecord.query.filter_by(
+                student_id=selected_student.id
+            ).order_by(
+                SACRecord.created_at.desc().nulls_last(),
+                SACRecord.id.desc(),
+            ).first()
+        academic_year = (
+            assigned_year
+            or (latest_record.academic_year if latest_record else current_academic_year())
+        )
+        semester = SAC_CARD_CREATION_SEMESTERS[0]
+
+    form_values = {
+        "student_id": raw_student_id,
+        "academic_year": academic_year,
+        "semester": semester,
+    }
+    if request.method == "POST":
+        if not academic_year:
+            field_errors["academic_year"] = "Please enter the academic year."
+        elif len(academic_year) > 20:
+            field_errors["academic_year"] = "Academic year must be 20 characters or fewer."
+        elif assigned_year and academic_year != assigned_year:
+            field_errors["academic_year"] = (
+                f"This account can create cards only for {assigned_year}."
+            )
+        if semester not in SAC_CARD_CREATION_SEMESTERS:
+            field_errors["semester"] = "Choose a semester from I to VI."
+
+        if selected_student and not field_errors.get("academic_year") and not field_errors.get("semester"):
+            existing_record = existing_sac_card(
+                selected_student.id, academic_year, semester
+            )
+            if existing_record:
+                field_errors["card"] = (
+                    f"A SAC card for {academic_year} {semester} already exists."
+                )
+
+    def render_form(status=200):
+        return render_template(
+            "admin_new_sac.html",
+            students=students,
+            form_values=form_values,
+            field_errors=field_errors,
+            semesters=SAC_CARD_CREATION_SEMESTERS,
+            assigned_year=assigned_year,
+            academic_year_options=academic_year_options,
+            existing_record=existing_record,
+        ), status
+
+    if request.method == "POST":
+        if field_errors:
+            return render_form()
+
+        record = SACRecord(
+            student_id=selected_student.id,
+            academic_year=academic_year,
+            semester=semester,
+            course_name=selected_student.faculty or "",
+            student_photo=student_photo_filename(selected_student),
+        )
+        db.session.add(record)
+        try:
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            existing_record = existing_sac_card(
+                selected_student.id, academic_year, semester
+            )
+            if existing_record:
+                field_errors["card"] = (
+                    f"A SAC card for {academic_year} {semester} already exists."
+                )
+                return render_form()
+            app.logger.exception("Could not save the requested SAC card.")
+            field_errors["form"] = (
+                "The SAC card could not be saved because of a database conflict."
+            )
+            return render_form(503)
+
+        flash(
+            f"Created a new SAC card for {academic_year} {semester}.",
+            "success",
+        )
+        return redirect(url_for("admin_application_detail", sac_id=record.id))
+
+    return render_form()
+
+
+@app.route("/admin/deletions")
+def admin_deletion_history():
+    user = login_required()
+    if not user:
+        return redirect(login_redirect_url())
+    if user.role != "admin":
+        abort(403)
+
+    page = max(1, request.args.get("page", 1, type=int) or 1)
+    query = staff_assignment_filter(
+        StudentDeletionLog.query, user, student_model=StudentDeletionLog
+    )
+    pagination = query.order_by(
+        StudentDeletionLog.deleted_at.desc(),
+        StudentDeletionLog.id.desc(),
+    ).paginate(page=page, per_page=20, error_out=False)
+    return render_template("admin_deletion_history.html", pagination=pagination)
+
+
+@app.route("/admin/students/<int:student_id>")
+def admin_student_detail(student_id):
+    user = login_required()
+    if not user:
+        return redirect(login_redirect_url())
+    if not is_teacher(user):
+        abort(403)
+
+    student = db.session.get(Student, student_id)
+    if not student:
+        abort(404)
+    if not staff_can_access_student(user, student):
+        abort(404)
+    records = SACRecord.query.filter_by(student_id=student.id).order_by(
+        SACRecord.created_at.desc().nulls_last(),
+        SACRecord.id.desc(),
+    ).all()
+    return render_template(
+        "admin_student_detail.html",
+        student=student,
+        records=records,
+    )
+
+
+@app.route("/admin/students/<int:student_id>/photo")
+def admin_student_photo(student_id):
+    user = login_required()
+    if not user:
+        return redirect(login_redirect_url())
+    if not is_teacher(user):
+        abort(403)
+    student = db.session.get(Student, student_id)
+    if not student or not student.photo_filename:
+        abort(404)
+    if not staff_can_access_student(user, student):
+        abort(404)
+    return send_from_directory(SAC_UPLOAD_DIR, student.photo_filename, max_age=0)
+
+
+@app.route("/admin/applications/<int:sac_id>")
+def admin_application_detail(sac_id):
+    user = login_required()
+    if not user:
+        return redirect(login_redirect_url())
+    if not is_teacher(user):
+        abort(403)
+    record = db.session.get(SACRecord, sac_id)
+    if not record:
+        abort(404)
+    if not staff_can_access_student(user, record.student):
+        abort(404)
+    return render_template("admin_application_detail.html", record=record)
+
+
+@app.route("/admin/change-password", methods=["GET", "POST"])
+def change_password():
+    user = login_required()
+    if not user:
+        return redirect(login_redirect_url())
+    if not is_teacher(user):
+        abort(403)
+
+    if request.method == "POST":
+        current_password = request.form.get("current_password", "")
+        new_password = request.form.get("new_password", "")
+        confirm_password = request.form.get("confirm_password", "")
+        if not check_password_hash(user.password_hash, current_password):
+            flash("Current password is incorrect.", "error")
+        elif len(new_password) < 12:
+            flash("Choose a new password with at least 12 characters.", "error")
+        elif new_password == current_password:
+            flash("Choose a new password different from your current password.", "error")
+        elif new_password != confirm_password:
+            flash("The new passwords do not match.", "error")
+        else:
+            user.password_hash = generate_password_hash(new_password)
+            user.must_change_password = False
+            db.session.commit()
+            flash("Password changed successfully.", "success")
+            return redirect(
+                url_for("admin_dashboard" if user.role == "admin" else "teacher_dashboard")
+            )
+
+    return render_template("admin_change_password.html")
+
+
+@app.route("/admin/sac/<int:sac_id>/<action>", methods=["POST"], endpoint="admin_action")
+@app.route("/teacher/sac/<int:sac_id>/<action>", methods=["POST"], endpoint="teacher_action")
+def admin_action(sac_id, action):
+    user = login_required()
+    if not user:
+        return redirect(login_redirect_url())
+
+    if not is_teacher(user):
+        abort(403)
+    if request.path.startswith("/admin/") and user.role != "admin":
+        abort(403)
+    if request.path.startswith("/teacher/") and user.role != "teacher":
+        abort(403)
+
+    record = db.session.get(SACRecord, sac_id)
+    if not record:
+        abort(404)
+    if not staff_can_access_student(user, record.student):
+        abort(404)
+    allowed_statuses = {"Submitted", "Under Verification", "Correction Required"}
+    if user.role == "admin":
+        allowed_statuses = {"Teacher Approved"}
+    if record.status not in allowed_statuses:
+        flash("This application is not ready for your approval stage.", "error")
+        return redirect(url_for("admin_applications"))
+    if user.role == "admin" and action != "approve":
+        abort(403)
+    if user.role == "teacher" and action not in {"approve", "reject", "correction"}:
+        abort(404)
+
+    if not record.submitted_at:
+        record.submitted_at = record.created_at or datetime.now(timezone.utc)
+
+    if action == "approve":
+        if user.role == "teacher":
+            record.status = "Teacher Approved"
+            record.remarks = ""
+            record.teacher_approved_by_id = user.id
+            record.teacher_approved_at = datetime.now(timezone.utc)
+            message = "SAC application approved by teacher and sent to admin."
+        else:
+            record.status = "Approved"
+            record.remarks = ""
+            record.approved_by_id = user.id
+            record.approved_at = datetime.now(timezone.utc)
+            message = "SAC application approved by admin. Final card is now available."
+    elif action == "reject":
+        rejection_remarks = request.form.get("remarks", "").strip()
+        if not rejection_remarks:
+            flash("Add a reason before rejecting an application.", "error")
+            return redirect(url_for("admin_applications"))
+        record.status = "Rejected"
+        record.remarks = rejection_remarks
+        record.approved_by_id = None
+        record.approved_at = None
+        record.rejected_by_id = user.id
+        record.rejected_at = datetime.now(timezone.utc)
+        message = "SAC application rejected."
+    elif action == "correction":
+        record.status = "Correction Required"
+        record.remarks = request.form.get("remarks", "").strip()
+        record.approved_by_id = None
+        record.approved_at = None
+        message = "Correction requested."
+    else:
+        abort(404)
+
+    db.session.commit()
+    flash(message, "success")
+    return redirect(url_for(
+        "admin_applications",
+        status=request.form.get("status", "all"),
+        q=request.form.get("q", ""),
+        page=request.form.get("page", 1),
+    ))
+
+
+# --------------------------------------------------
+# Admin subject catalog
+# --------------------------------------------------
+
+@app.route("/admin/subjects", methods=["GET", "POST"])
+@app.route("/teacher/subjects", methods=["GET", "POST"])
+def admin_subjects():
+    user = login_required()
+    if not user:
+        return redirect(login_redirect_url())
+
+    if not is_teacher(user):
+        abort(403)
+
+    if request.method == "POST":
+        subject_name = request.form.get("name", "").strip()
+        vertical = request.form.get("vertical", "").strip()
+
+        if not subject_name or vertical not in VERTICALS:
+            flash("Enter a valid subject name and vertical.", "error")
+        else:
+            subject = Subject(
+                vertical=vertical,
+                name=subject_name,
+                course_code=request.form.get("course_code", "").strip(),
+                credits=request.form.get("credits", "").strip()
+            )
+
+            db.session.add(subject)
+            db.session.commit()
+            flash("Subject added to catalog.", "success")
+
+    subjects_list = Subject.query.order_by(
+        Subject.vertical,
+        Subject.name
+    ).all()
+
+    return render_template(
+        "admin_subjects.html",
+        subjects=subjects_list
+    )
+
+
+@app.cli.command("provision-class-staff")
+def provision_class_staff():
+    """Create or update one teacher and one admin account for every class."""
+    created = 0
+    updated = 0
+    try:
+        for faculty, class_names in FACULTY_CLASSES.items():
+            for class_name in class_names:
+                for role, username in (
+                    ("teacher", staff_class_username(class_name)),
+                    ("admin", staff_class_username(class_name, admin=True)),
+                ):
+                    account = User.query.filter_by(username=username).first()
+                    if account and account.role != role:
+                        raise click.ClickException(
+                            f"Cannot provision {username}: existing account has a different role."
+                        )
+                    if account:
+                        account.assigned_faculty = faculty
+                        account.assigned_class_name = class_name
+                        account.assigned_academic_year = None
+                        updated += 1
+                    else:
+                        db.session.add(User(
+                            username=username,
+                            password_hash=generate_password_hash(f"SAC@{username}"),
+                            role=role,
+                            assigned_faculty=faculty,
+                            assigned_class_name=class_name,
+                            is_active=True,
+                            must_change_password=True,
+                        ))
+                        created += 1
+        db.session.commit()
+    except (IntegrityError, SQLAlchemyError) as error:
+        db.session.rollback()
+        raise click.ClickException(
+            "Staff account provisioning failed; no changes were saved."
+        ) from error
+    except click.ClickException:
+        db.session.rollback()
+        raise
+
+    click.echo(f"Class staff accounts provisioned. Created: {created}; updated: {updated}.")
+    click.echo("Initial passwords follow SAC@<username>; users must change them at first login.")
+
+
+@app.cli.command("assign-staff")
+@click.argument("username")
+def assign_staff(username):
+    """Assign an existing staff account to one faculty and class."""
+    account = User.query.filter_by(username=username).first()
+    if not account or account.role not in {"teacher", "admin"}:
+        raise click.ClickException("No teacher or admin account has that username.")
+    faculty = click.prompt("Faculty", type=click.Choice(FACULTIES, case_sensitive=True))
+    class_name = click.prompt(
+        "Class",
+        type=click.Choice(FACULTY_CLASSES[faculty], case_sensitive=True),
+    )
+    account.assigned_faculty = faculty
+    account.assigned_class_name = class_name
+    account.assigned_academic_year = None
+    db.session.commit()
+    click.echo(f"{username} is assigned to {faculty} / {class_name}.")
+
+
+@app.cli.command("set-staff-status")
+@click.argument("username")
+@click.argument("status", type=click.Choice(("active", "inactive"), case_sensitive=False))
+def set_staff_status(username, status):
+    """Activate or deactivate a teacher/admin account."""
+    account = User.query.filter_by(username=username).first()
+    if not account or account.role not in {"teacher", "admin"}:
+        raise click.ClickException("No teacher or admin account has that username.")
+    account.is_active = status.lower() == "active"
+    db.session.commit()
+    click.echo(f"{username} is now {status.lower()}.")
+
+
+@app.cli.command("init-admin")
+def init_admin():
+    """Create the initial admin account once using: flask --app app init-admin."""
+    username = "admin"
+    existing_user = User.query.filter_by(username=username).first()
+    if existing_user:
+        if existing_user.role != "admin":
+            raise click.ClickException(
+                "The username 'admin' already belongs to a non-admin account."
+            )
+        click.echo("The admin account already exists; no changes were made.")
+        return
+
+    password = click.prompt("Admin password", hide_input=True, confirmation_prompt=True)
+    if len(password) < 12:
+        raise click.ClickException("Admin passwords must contain at least 12 characters.")
+
+    admin_user = User(
+        username=username,
+        password_hash=generate_password_hash(password),
+        role="admin",
+        must_change_password=True,
+    )
+    db.session.add(admin_user)
+    try:
+        db.session.commit()
+    except IntegrityError as error:
+        db.session.rollback()
+        existing_user = User.query.filter_by(username=username).first()
+        if existing_user and existing_user.role == "admin":
+            click.echo("The admin account already exists; no changes were made.")
+            return
+        raise click.ClickException("Could not create the initial admin account.") from error
+
+    click.echo("Initial admin account created. Change its password after first login.")
+
+
+# --------------------------------------------------
+# Command to create an administrator account
+# --------------------------------------------------
+
+@app.cli.command("create-admin")
+def create_admin():
+    """Create an admin account using: flask --app app create-admin"""
+
+    username = input("Admin username: ").strip()
+    password = input("Admin password (8+ characters): ")
+
+    if not username:
+        print("Username cannot be empty.")
+        return
+
+    if len(password) < 8:
+        print("Password must contain at least 8 characters.")
+        return
+
+    if User.query.filter_by(username=username).first():
+        print("Username already exists.")
+        return
+
+    admin_user = User(
+        username=username,
+        password_hash=generate_password_hash(password),
+        role="admin",
+        assigned_faculty=os.getenv("ASSIGNED_FACULTY") or None,
+        assigned_class_name=os.getenv("ASSIGNED_CLASS") or None,
+        assigned_academic_year=os.getenv("ASSIGNED_ACADEMIC_YEAR") or None,
+        must_change_password=True,
+    )
+
+    db.session.add(admin_user)
+    db.session.commit()
+
+    print("Admin account created successfully.")
+
+
+@app.cli.command("create-teacher")
+def create_teacher():
+    """Create a teacher account using: flask --app app create-teacher"""
+
+    username = input("Teacher username: ").strip()
+    password = input("Teacher password (8+ characters): ")
+
+    if not username:
+        print("Username cannot be empty.")
+        return
+
+    if len(password) < 8:
+        print("Password must contain at least 8 characters.")
+        return
+
+    if User.query.filter_by(username=username).first():
+        print("This username already exists.")
+        return
+
+    teacher_user = User(
+        username=username,
+        password_hash=generate_password_hash(password),
+        role="teacher",
+        assigned_faculty=os.getenv("ASSIGNED_FACULTY") or None,
+        assigned_class_name=os.getenv("ASSIGNED_CLASS") or None,
+        assigned_academic_year=os.getenv("ASSIGNED_ACADEMIC_YEAR") or None,
+        must_change_password=True,
+    )
+
+    db.session.add(teacher_user)
+    db.session.commit()
+
+    print("Teacher account created successfully.")
+
+# --------------------------------------------------
+# Create database tables and run application
+# --------------------------------------------------
+
+with app.app_context():
+    db.create_all()
+    migrations = {
+        "user": {
+            "email": "VARCHAR(254)",
+            "assigned_faculty": "VARCHAR(100)",
+            "assigned_class_name": "VARCHAR(100)",
+            "assigned_academic_year": "VARCHAR(20)",
+            "is_active": "BOOLEAN NOT NULL DEFAULT TRUE",
+            "must_change_password": "BOOLEAN NOT NULL DEFAULT FALSE",
+        },
+        "student": {
+            "aadhaar_number": "VARCHAR(12)",
+            "photo_filename": "VARCHAR(255)",
+            "mother_name": "VARCHAR(150) DEFAULT ''",
+            "father_name": "VARCHAR(150) DEFAULT ''",
+            "guardian_name": "VARCHAR(150) DEFAULT ''",
+            "date_of_birth": "VARCHAR(30) DEFAULT ''",
+            "gender": "VARCHAR(20) DEFAULT ''",
+            "is_deleted": "BOOLEAN NOT NULL DEFAULT FALSE",
+            "deleted_at": "TIMESTAMP WITH TIME ZONE",
+            "deleted_by_id": "INTEGER",
+            "deletion_reason": "VARCHAR(100)",
+            "deletion_note": "TEXT",
+        },
+        "sac_record": {
+            "student_photo": "VARCHAR(255)",
+            "student_signature": "VARCHAR(255)",
+            "teacher_approved_by_id": "INTEGER",
+            "teacher_approved_at": "TIMESTAMP WITH TIME ZONE",
+            "sgpa": "VARCHAR(30) DEFAULT ''",
+            "cgpa": "VARCHAR(30) DEFAULT ''",
+            "grade": "VARCHAR(30) DEFAULT ''",
+            "division": "VARCHAR(30) DEFAULT ''",
+            "course_name": "VARCHAR(100) DEFAULT ''",
+            "approved_by_id": "INTEGER",
+            "approved_at": "TIMESTAMP WITH TIME ZONE",
+            "rejected_by_id": 'INTEGER REFERENCES "user"(id)',
+            "rejected_at": "TIMESTAMP WITH TIME ZONE",
+            "submitted_at": "TIMESTAMP WITH TIME ZONE",
+        },
+        "student_subject": {
+            "marks_obtained": "VARCHAR(20) DEFAULT ''",
+            "maximum_marks": "VARCHAR(20) DEFAULT ''",
+            "grade": "VARCHAR(30) DEFAULT ''",
+            "result": "VARCHAR(30) DEFAULT ''",
+        },
+    }
+    with db.engine.begin() as connection:
+        preparer = connection.dialect.identifier_preparer
+        for table, columns in migrations.items():
+            existing_columns = {
+                column["name"]
+                for column in inspect(db.engine).get_columns(table)
+            }
+            for column, column_type in columns.items():
+                if column not in existing_columns:
+                    connection.execute(text(
+                        f"ALTER TABLE {preparer.quote(table)} "
+                        f"ADD COLUMN {preparer.quote(column)} {column_type}"
+                    ))
+        connection.execute(text(
+            "UPDATE sac_record SET submitted_at = created_at "
+            "WHERE submitted_at IS NULL AND status IN "
+            "('Submitted', 'Under Verification', 'Approved', 'Rejected', "
+            "'Correction Required', 'Teacher Approved')"
+        ))
+    USER_EMAIL_INDEX.create(
+        bind=db.engine, checkfirst=True
+    )
+    ensure_sac_record_identity_index()
+
+
+if __name__ == "__main__":
+    app.run(
+        debug=not IS_PRODUCTION and os.getenv("FLASK_DEBUG", "").lower() == "true"
+    )

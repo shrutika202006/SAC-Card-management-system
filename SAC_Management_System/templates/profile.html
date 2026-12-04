@@ -1,0 +1,195 @@
+{% extends "base.html" %}
+{% block title %}My Student Profile | SAC Portal{% endblock %}
+{% block content %}
+<section class="form-card">
+    <div class="page-heading">
+        <div>
+            <span class="eyebrow">STUDENT SPACE</span>
+            <h2>My Student Profile</h2>
+            <p>Manage your profile and track your SAC Card applications.</p>
+        </div>
+    </div>
+    <form method="post" class="form-grid" enctype="multipart/form-data">
+        <label>Email ID
+            <input type="email" value="{{ logged_user.email or '' }}" readonly>
+        </label>
+        <label for="faculty">Faculty / Stream *
+            <select id="faculty" name="faculty" required>
+                <option value="">Choose faculty</option>
+                {% for faculty in faculties %}
+                <option value="{{ faculty }}" {{ "selected" if form_values.get('faculty', student.faculty) == faculty else "" }}>{{ faculty }}</option>
+                {% endfor %}
+            </select>
+            {% if field_errors.get('faculty') %}<small class="field-error">{{ field_errors.faculty }}</small>{% endif %}
+        </label>
+        <label for="class_name">Class / Academic Year *
+            <select id="class_name" name="class_name" data-current-class="{{ form_values.get('class_name', student.class_name or '') }}" required>
+                <option value="">Choose faculty first</option>
+            </select>
+            {% if field_errors.get('class_name') %}<small class="field-error">{{ field_errors.class_name }}</small>{% endif %}
+        </label>
+        <label for="date_of_birth">Date of Birth
+            <input id="date_of_birth" name="date_of_birth" type="date"
+                value="{{ form_values.get('date_of_birth', student.date_of_birth or '') }}">
+        </label>
+        <label for="gender">Gender
+            <select id="gender" name="gender">
+                <option value="">Choose gender</option>
+                {% for option in ['Female', 'Male', 'Other'] %}
+                <option value="{{ option }}" {{ "selected" if form_values.get('gender', student.gender) == option else "" }}>{{ option }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        {% for field,label in [
+            ('name','Student Full Name / विद्यार्थ्याचे पूर्ण नाव'),
+            ('devanagari_name','विद्यार्थ्याचे पूर्ण नाव (मराठी)'),
+            ('mother_name','आईचे नाव / Mother name'),
+            ('father_name','वडिलांचे नाव / Father name'),
+            ('roll_no','Roll number'),
+            ('mobile','Student mobile'),
+            ('parent_mobile',"Parent's mobile"),
+            ('aadhaar_number','Aadhaar Card Number'),
+            ('prn','SPPU PRN'),
+            ('eligibility_no','SPPU Eligibility No.'),
+            ('abc_id','ABC ID')
+        ] %}
+        {% set required = field in ['name', 'devanagari_name', 'mother_name', 'father_name', 'faculty', 'class_name', 'roll_no', 'mobile', 'parent_mobile'] %}
+        <label for="{{ field }}">{{ label }}{% if required %} *{% endif %}
+            <input id="{{ field }}" name="{{ field }}"
+                value="{{ form_values.get(field, student|attr(field) or '') }}"
+                {% if field == 'aadhaar_number' %}type="text" inputmode="numeric" pattern="[0-9]{12}" maxlength="12" autocomplete="off" title="Enter exactly 12 digits (0-9), with no spaces."{% endif %}
+                {% if required %}required data-required-message="कृपया सर्व आवश्यक माहिती भरा."{% endif %}
+                {% if field_errors.get(field) %}class="field-invalid" aria-invalid="true" aria-describedby="{{ field }}-error"{% elif field == 'aadhaar_number' %}aria-describedby="aadhaar_number-help"{% endif %}>
+            {% if field_errors.get(field) %}<small id="{{ field }}-error" class="field-error" role="alert">{{ field_errors[field] }}</small>{% endif %}
+            {% if field == 'aadhaar_number' %}<small id="aadhaar_number-help" class="muted">Enter exactly 12 digits; spaces are not allowed.</small>{% endif %}
+        </label>
+        {% endfor %}
+        <label class="span-2" for="address">Permanent address *
+            <textarea id="address" name="address" required
+                data-required-message="कृपया सर्व आवश्यक माहिती भरा."
+                {% if field_errors.get('address') %}class="field-invalid" aria-invalid="true" aria-describedby="address-error"{% endif %}>{{ form_values.get('address', student.address or '') }}</textarea>
+            {% if field_errors.get('address') %}<small id="address-error" class="field-error" role="alert">{{ field_errors.address }}</small>{% endif %}
+        </label>
+        <section class="upload-card span-2">
+            <h3>Upload Student Photo</h3>
+            <p class="muted">Passport-size JPG, JPEG or PNG; maximum 5 MB. Your original image proportions are preserved. Marathi names are stored as entered.</p>
+            <input id="student-photo-upload" type="file" name="student_photo"
+                accept=".jpg,.jpeg,.png,image/jpeg,image/png"
+                {% if require_photo and not photo_available %}required data-required-message="कृपया विद्यार्थ्याचा फोटो अपलोड करा."{% endif %}
+                {% if field_errors.get('student_photo') %}class="field-invalid" aria-invalid="true" aria-describedby="student-photo-error"{% endif %}>
+            {% if field_errors.get('student_photo') %}<small id="student-photo-error" class="field-error" role="alert">{{ field_errors.student_photo }}</small>{% endif %}
+            <div class="image-preview profile-photo-preview" id="student-photo-preview">
+                {% if photo_available %}
+                <img src="{{ url_for('profile_photo') }}" alt="Student photo preview">
+                {% else %}
+                <span class="upload-placeholder">Photo preview</span>
+                {% endif %}
+            </div>
+            <button class="mini-btn" type="button" data-clear-upload="student-photo-upload">Clear selection</button>
+            {% if student.photo_filename %}
+            <label class="remove-upload"><input type="checkbox" name="remove_photo" value="1"> Remove saved photo on save</label>
+            {% endif %}
+        </section>
+        <div class="span-2 actions">
+            <button class="btn">Save Profile</button>
+        </div>
+    </form>
+</section>
+{% if completion_errors %}
+<section class="card profile-completion-status" aria-labelledby="profile-completion-title">
+    <span class="eyebrow">PROFILE COMPLETION</span>
+    <h3 id="profile-completion-title">Complete these details to create a SAC Card</h3>
+    <p>Your profile is not complete yet. Please update the following required information:</p>
+    <ul class="profile-missing-fields">
+        {% for field, message in completion_errors.items() %}
+        <li><strong>{{ profile_field_labels.get(field, field|replace('_', ' ')|title) }}:</strong> {{ message }}</li>
+        {% endfor %}
+    </ul>
+</section>
+{% else %}
+<section class="card profile-card-creation" aria-labelledby="create-sac-card-title">
+    <span class="eyebrow">NEXT STEP</span>
+    <h3 id="create-sac-card-title">Create New SAC Card</h3>
+    <p>Your profile is complete. Start an application for a semester to create your SAC Card.</p>
+    {% if records %}<p class="muted">Existing applications cannot be duplicated for the same academic year and semester.</p>{% endif %}
+    <a class="btn" href="{{ url_for('new_sac') }}">＋ Create New SAC Card</a>
+</section>
+{% endif %}
+<section class="card profile-sac-applications">
+    <div class="section-heading">
+        <div>
+            <span class="eyebrow">APPLICATIONS</span>
+            <h3>Existing SAC Card applications</h3>
+        </div>
+    </div>
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>Card ID</th>
+                    <th>Academic year</th>
+                    <th>Semester</th>
+                    <th>Application status</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for r in records %}
+                {% set application_date = r.submitted_at or (r.created_at if r.status != 'Draft' else none) %}
+                <tr>
+                    <td>SAC-{{ r.academic_year|replace('-', '') }}-{{ "%05d"|format(r.id) }}</td>
+                    <td>{{ r.academic_year or '—' }}</td>
+                    <td>{{ r.semester or '—' }}</td>
+                    <td>
+                        <span class="badge status-{{ r.status|lower|replace(' ', '-') }}"
+                            data-status-url="{{ url_for('sac_status', sac_id=r.id) }}">
+                            {{ status_labels.get(r.status, r.status) }}
+                        </span>
+                        {% if r.status in ['Submitted', 'Under Verification'] %}
+                        <small class="application-status-note" data-status-note>
+                            Your SAC Card Application is Pending Approval.
+                            {% if application_date %} Submitted: {{ application_date.strftime('%d %b %Y, %H:%M') }}.{% endif %}
+                        </small>
+                        {% elif r.status == 'Approved' %}
+                        <small class="application-status-note approved-note" data-status-note>
+                            Your SAC Card is Approved.
+                            {% if application_date %} Submitted: {{ application_date.strftime('%d %b %Y, %H:%M') }}.{% endif %}
+                            {% if r.approved_at %} Approved: {{ r.approved_at.strftime('%d %b %Y, %H:%M') }}.{% endif %}
+                        </small>
+                        {% elif r.status == 'Rejected' %}
+                        <small class="application-status-note rejected-note" data-status-note>
+                            Rejected{% if r.rejected_at %} on {{ r.rejected_at.strftime('%d %b %Y, %H:%M') }}{% endif %}
+                            {% if r.rejected_by %} by {{ r.rejected_by.username }}{% endif %}.
+                            {% if application_date %}Submitted: {{ application_date.strftime('%d %b %Y, %H:%M') }}.{% endif %}
+                            {{ r.remarks or 'Please review your application.' }} Correct and resubmit your application.
+                        </small>
+                        {% elif r.status == 'Correction Required' %}
+                        <small class="application-status-note rejected-note" data-status-note>
+                            {% if application_date %}Submitted: {{ application_date.strftime('%d %b %Y, %H:%M') }}.{% endif %}
+                            {{ r.remarks or 'Corrections are required.' }} Update and resubmit your application.
+                        </small>
+                        {% elif r.remarks %}
+                        <small class="warning">{{ r.remarks }}</small>
+                        {% endif %}
+                    </td>
+                    <td class="actions-inline" data-download-url="{{ url_for('download_sac', sac_id=r.id) }}">
+                        {% if r.status in ['Draft', 'Correction Required', 'Rejected'] %}
+                        <a href="{{ url_for('edit_sac', sac_id=r.id) }}">Application</a>
+                        <a href="{{ url_for('subjects', sac_id=r.id) }}">Subjects</a>
+                        {% endif %}
+                        <a href="{{ url_for('sac_preview', sac_id=r.id) }}">View Application</a>
+                        {% if r.status == 'Approved' %}
+                        <a data-approved-card data-loading-link href="{{ url_for('download_sac', sac_id=r.id) }}">Download Final PDF</a>
+                        {% else %}
+                        <a data-loading-link href="{{ url_for('download_sac', sac_id=r.id) }}">Download Provisional PDF</a>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% else %}
+                <tr><td colspan="5">No semester application yet. Create your first SAC application to begin.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endblock %}
