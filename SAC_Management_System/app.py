@@ -136,10 +136,11 @@ if IS_PRODUCTION and not os.getenv("UPLOAD_DIR"):
 
 # Store the SQLite database in Windows Local AppData. This avoids OneDrive,
 # Desktop-folder and synced-path issues when creating the database folder.
-APP_DATA_DIR = os.path.join(
-    os.environ.get("LOCALAPPDATA", os.path.expanduser("~")),
-    "SAC_Management_System"
+# Serverless hosts (Vercel) only allow writes under /tmp.
+APP_DATA_ROOT = "/tmp" if os.getenv("VERCEL") else os.environ.get(
+    "LOCALAPPDATA", os.path.expanduser("~")
 )
+APP_DATA_DIR = os.path.join(APP_DATA_ROOT, "SAC_Management_System")
 os.makedirs(APP_DATA_DIR, exist_ok=True)
 SAC_UPLOAD_DIR = os.path.abspath(
     os.getenv("UPLOAD_DIR", os.path.join(APP_DATA_DIR, "sac_uploads"))
