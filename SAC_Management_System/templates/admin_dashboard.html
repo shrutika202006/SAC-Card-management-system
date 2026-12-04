@@ -5,48 +5,98 @@
 <div class="admin-layout">
     {% include "admin_sidebar.html" %}
     <div class="admin-main">
-        <div class="page-heading">
+        {% set page_titles = {'all': 'Dashboard', 'pending': 'Pending Applications', 'approved': 'Approved Applications', 'rejected': 'Rejected Applications', 'archived': 'Archived Cards'} %}
+        {% set total_apps = stats.applications %}
+        {% macro pct(value) %}{{ ((value / total_apps * 100) | round | int) if total_apps else 0 }}{% endmacro %}
+        <header class="ws-head">
             <div>
-                <span class="eyebrow">ADMINISTRATION</span>
-                <h2>Dashboard</h2>
-                <p>Monitor student registrations and SAC application decisions.</p>
+                <p class="ws-crumb">{{ 'Administration' if logged_user.role == 'admin' else 'Class teacher' }} <span aria-hidden="true">/</span> {{ page_titles.get(selected_status, 'Dashboard') }}</p>
+                <h2>{{ page_titles.get(selected_status, 'Dashboard') }}</h2>
+                <p class="ws-sub">{{ today.strftime('%A, %d %B %Y') }} · Student registrations and SAC card decisions</p>
             </div>
-            {% if logged_user.role == 'admin' %}
-            <a class="btn" href="{{ url_for('admin_new_sac') }}">{{ icon('plus', 18) }} Create New SAC Card</a>
-            {% endif %}
-        </div>
+            <div class="ws-actions">
+                <a class="tool-btn tool-lg" href="{{ url_for('export_applications', export_format='xlsx', status=selected_status, q=search, academic_year=selected_academic_year, semester=selected_semester) }}">{{ icon('download', 17) }} Export Excel</a>
+                {% if logged_user.role == 'admin' %}
+                <a class="btn" href="{{ url_for('admin_new_sac') }}">{{ icon('plus', 18) }} Create New SAC Card</a>
+                {% endif %}
+            </div>
+        </header>
+
         <section class="stats-grid" aria-label="Application statistics">
             <article class="stat-card">
                 <span class="stat-icon">{{ icon('users', 20) }}</span>
                 <span class="stat-label">Total Registered Students</span>
                 <strong class="stat-value">{{ stats.students }}</strong>
+                <span class="stat-note">Active student profiles</span>
             </article>
             <article class="stat-card">
                 <span class="stat-icon">{{ icon('file', 20) }}</span>
                 <span class="stat-label">Total SAC Applications</span>
                 <strong class="stat-value">{{ stats.applications }}</strong>
+                <span class="stat-note">{{ stats.archived }} in archive</span>
             </article>
             <article class="stat-card pending-stat">
                 <span class="stat-icon">{{ icon('clock', 20) }}</span>
                 <span class="stat-label">Pending Applications</span>
                 <strong class="stat-value">{{ stats.pending }}</strong>
+                <span class="stat-note"><span class="stat-meter"><i style="width: {{ pct(stats.pending) }}%"></i></span>{{ pct(stats.pending) }}% of total</span>
             </article>
             <article class="stat-card approved-stat">
                 <span class="stat-icon">{{ icon('check', 20) }}</span>
                 <span class="stat-label">Approved Applications</span>
                 <strong class="stat-value">{{ stats.approved }}</strong>
+                <span class="stat-note"><span class="stat-meter"><i style="width: {{ pct(stats.approved) }}%"></i></span>{{ pct(stats.approved) }}% of total</span>
             </article>
             <article class="stat-card rejected-stat">
                 <span class="stat-icon">{{ icon('x', 20) }}</span>
                 <span class="stat-label">Rejected Applications</span>
                 <strong class="stat-value">{{ stats.rejected }}</strong>
+                <span class="stat-note"><span class="stat-meter"><i style="width: {{ pct(stats.rejected) }}%"></i></span>{{ pct(stats.rejected) }}% of total</span>
             </article>
         </section>
+
+        {% if selected_status == 'all' %}
+        <section class="ws-overview">
+            <article class="card ws-panel">
+                <div class="ws-panel-head">
+                    <h3>Application status</h3>
+                    <span class="muted">{{ total_apps }} total</span>
+                </div>
+                {% set draft_count = total_apps - stats.pending - stats.approved - stats.rejected %}
+                {% if total_apps %}
+                <div class="status-bar" role="img" aria-label="Approved {{ stats.approved }}, pending {{ stats.pending }}, rejected {{ stats.rejected }}, draft {{ draft_count }}">
+                    <span class="seg seg-approved" style="flex: {{ stats.approved }}"></span>
+                    <span class="seg seg-pending" style="flex: {{ stats.pending }}"></span>
+                    <span class="seg seg-rejected" style="flex: {{ stats.rejected }}"></span>
+                    <span class="seg seg-draft" style="flex: {{ draft_count if draft_count > 0 else 0 }}"></span>
+                </div>
+                {% else %}
+                <div class="status-bar is-empty"></div>
+                {% endif %}
+                <ul class="status-legend">
+                    <li><i class="dot seg-approved"></i>Approved<strong>{{ stats.approved }}</strong></li>
+                    <li><i class="dot seg-pending"></i>Pending review<strong>{{ stats.pending }}</strong></li>
+                    <li><i class="dot seg-rejected"></i>Rejected<strong>{{ stats.rejected }}</strong></li>
+                    <li><i class="dot seg-draft"></i>Draft<strong>{{ draft_count if draft_count > 0 else 0 }}</strong></li>
+                </ul>
+            </article>
+            <article class="card ws-panel">
+                <div class="ws-panel-head"><h3>Quick actions</h3></div>
+                <nav class="quick-actions" aria-label="Quick actions">
+                    <a href="{{ url_for('admin_applications', status='pending') }}"><span class="qa-icon qa-amber">{{ icon('clock', 18) }}</span><span>Review pending cards<small>{{ stats.pending }} waiting for a decision</small></span>{{ icon('chevron-right', 16) }}</a>
+                    <a href="{{ url_for('admin_students') }}"><span class="qa-icon">{{ icon('users', 18) }}</span><span>Student records<small>Profiles, photos and history</small></span>{{ icon('chevron-right', 16) }}</a>
+                    <a href="{{ url_for('export_applications', export_format='pdf', status='all') }}"><span class="qa-icon qa-maroon">{{ icon('file', 18) }}</span><span>Download PDF report<small>All applications, print-ready</small></span>{{ icon('chevron-right', 16) }}</a>
+                    <a href="{{ url_for('admin_applications', status='archived') }}"><span class="qa-icon qa-slate">{{ icon('layers', 18) }}</span><span>Archived cards<small>{{ stats.archived }} archived</small></span>{{ icon('chevron-right', 16) }}</a>
+                </nav>
+            </article>
+        </section>
+        {% endif %}
+
         <section class="card admin-card">
             <div class="section-heading">
                 <div>
-                    <span class="eyebrow">STUDENT RECORDS</span>
-                    <h3>Student Applications</h3>
+                    <h3>Student applications</h3>
+                    <p class="muted ws-panel-sub">Search, filter, review and export SAC cards</p>
                 </div>
                 <div class="list-tools">
                     <span class="muted">{{ pagination.total }} result(s)</span>
@@ -55,16 +105,13 @@
                     <a class="tool-btn" href="{{ url_for('export_applications', export_format='pdf', **export_args) }}">{{ icon('file', 16) }} PDF report</a>
                 </div>
             </div>
-            {% if stats.applications == 0 %}
-            <p class="notice">No SAC applications are available yet. Registered students will still appear in the table.</p>
-            {% endif %}
             <div class="filter-toolbar">
                 <form class="search-form" method="get" action="{{ url_for('admin_applications') }}">
                     <input type="hidden" name="status" value="{{ selected_status }}">
                     <input type="hidden" name="academic_year" value="{{ selected_academic_year }}">
                     <input type="hidden" name="semester" value="{{ selected_semester }}">
-                    <input type="search" name="q" value="{{ search }}" placeholder="Search name, email or course"
-                        aria-label="Search student applications">
+                    <span class="search-field">{{ icon('search', 16) }}<input type="search" name="q" value="{{ search }}" placeholder="Search name, email, roll no. or course"
+                        aria-label="Search student applications"></span>
                     <button class="btn" type="submit">Search</button>
                 </form>
                 <form class="search-form" method="get" action="{{ url_for('admin_applications') }}">
@@ -236,7 +283,13 @@
                         </tr>
                         {% else %}
                         <tr>
-                            <td colspan="{{ 12 if can_manage else 11 }}">No student applications or registrations match this view.</td>
+                            <td colspan="{{ 12 if can_manage else 11 }}" class="empty-cell">
+                                <div class="empty-state">
+                                    <span class="empty-icon">{{ icon('file', 26) }}</span>
+                                    <strong>No student applications or registrations match this view.</strong>
+                                    <span>Students appear here after they register. Try clearing the search or choosing another filter.</span>
+                                </div>
+                            </td>
                         </tr>
                         {% endfor %}
                     </tbody>

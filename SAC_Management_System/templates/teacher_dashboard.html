@@ -8,8 +8,8 @@
         <div class="page-heading">
             <div>
                 <span class="eyebrow">TEACHER DASHBOARD</span>
-                <h2>{{ logged_user.assigned_class_name }} Student Profiles</h2>
-                <p>{{ logged_user.assigned_faculty }} · {{ pagination.total }} active profile(s)</p>
+                <h2>{{ 'All Classes' if logged_user.assigned_class_name == '*' else logged_user.assigned_class_name }} Student Profiles</h2>
+                <p>{{ 'All faculties' if logged_user.assigned_faculty == '*' else logged_user.assigned_faculty }} · {{ pagination.total }} active profile(s)</p>
             </div>
             <a class="btn" href="{{ url_for('export_students', q=search) }}">{{ icon('download', 18) }} Download Excel</a>
         </div>

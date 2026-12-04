@@ -832,6 +832,7 @@ def common_context():
         "deletion_reasons": STUDENT_DELETION_REASONS,
         "logged_user": current_user(),
         "current_year": datetime.now().year,
+        "today": datetime.now(),
     }
 
 
@@ -867,8 +868,10 @@ def owns_record(user, record):
 
 
 ALL_CLASSES = "*"
-LOCAL_ADMIN_USERNAME = "admin"
-LOCAL_ADMIN_PASSWORD = "admin@123"
+LOCAL_STAFF_LOGINS = (
+    ("admin", "admin@123", "admin"),
+    ("teacher", "teacher@123", "teacher"),
+)
 
 
 def staff_sees_all_classes(user):
@@ -3507,26 +3510,28 @@ with app.app_context():
 
 
 def ensure_local_admin():
-    """Local development convenience: an all-classes admin with an easy password.
+    """Local development convenience: easy all-classes admin and teacher logins.
 
     Runs only from `python app.py` outside production, never under gunicorn.
     """
     with app.app_context():
-        account = User.query.filter_by(username=LOCAL_ADMIN_USERNAME).first()
-        if account and account.role != "admin":
-            print(f"Local admin skipped: '{LOCAL_ADMIN_USERNAME}' belongs to a non-admin account.")
-            return
-        if not account:
-            account = User(username=LOCAL_ADMIN_USERNAME, role="admin")
-            db.session.add(account)
-        account.password_hash = generate_password_hash(LOCAL_ADMIN_PASSWORD)
-        account.assigned_faculty = ALL_CLASSES
-        account.assigned_class_name = ALL_CLASSES
-        account.assigned_academic_year = None
-        account.is_active = True
-        account.must_change_password = False
+        for username, password, role in LOCAL_STAFF_LOGINS:
+            account = User.query.filter_by(username=username).first()
+            if account and account.role != role:
+                print(f"Local {role} skipped: '{username}' belongs to a {account.role} account.")
+                continue
+            if not account:
+                account = User(username=username, role=role)
+                db.session.add(account)
+            account.password_hash = generate_password_hash(password)
+            account.assigned_faculty = ALL_CLASSES
+            account.assigned_class_name = ALL_CLASSES
+            account.assigned_academic_year = None
+            account.is_active = True
+            account.must_change_password = False
+            print(f"Local {role} login -> username: {username}  password: {password}")
         db.session.commit()
-        print(f"Local admin login -> username: {LOCAL_ADMIN_USERNAME}  password: {LOCAL_ADMIN_PASSWORD}  (/admin/login)")
+        print("Admin: /admin/login   Teacher: /teacher/login")
 
 
 if __name__ == "__main__":

@@ -16,6 +16,23 @@
 </head>
 <body class="{% if request.endpoint == 'home' %}home-page{% endif %}{% if request.endpoint in ['sac_preview', 'download_sac'] %} sac-preview-page{% endif %}{% if request.endpoint in workspace_endpoints and logged_user and logged_user.role != 'student' %} admin-workspace-page{% endif %}">
 <a class="skip-link" href="#main-content">Skip to main content</a>
+{% set is_workspace = request.endpoint in workspace_endpoints and logged_user and logged_user.role != 'student' %}
+{% if is_workspace %}
+<header class="app-bar">
+  <a class="app-brand" href="{{ url_for('admin_dashboard' if logged_user.role == 'admin' else 'teacher_dashboard') }}">
+    <img src="{{ url_for('static', filename='images/college_logo.png') }}" alt="" width="36" height="36">
+    <span><strong>SAC {{ 'Admin' if logged_user.role == 'admin' else 'Teacher' }} Console</strong><small>{{ college_name }}</small></span>
+  </a>
+  <div class="app-bar-right">
+    <a class="app-link" href="{{ url_for('home') }}" target="_blank" rel="noopener">{{ icon('globe', 17) }}<span>View website</span></a>
+    <span class="app-user">
+      <span class="admin-avatar" aria-hidden="true">{{ (logged_user.username or '?')[:1]|upper }}</span>
+      <span class="app-user-text"><strong>{{ logged_user.username }}</strong><small>{{ 'Administrator' if logged_user.role == 'admin' else 'Class Teacher' }}{% if logged_user.assigned_class_name == '*' %} · All classes{% elif logged_user.assigned_class_name %} · {{ logged_user.assigned_class_name }}{% endif %}</small></span>
+    </span>
+    <a class="app-logout" href="{{ url_for('logout') }}" title="Logout">{{ icon('logout', 18) }}<span>Logout</span></a>
+  </div>
+</header>
+{% else %}
 
 <div class="topbar">
   <div class="wrap topbar-inner">
@@ -61,12 +78,19 @@
 <a href="{{ url_for('home') }}#college-footer" {% if request.endpoint == 'home' %}data-section-link="college-footer"{% endif %}>Contact Us</a>
 </div>
 </nav>
+{% endif %}
 
 <main class="container{% if request.endpoint == 'home' %} home-container{% endif %}" id="main-content">
 {% with messages = get_flashed_messages(with_categories=true) %}{% if messages %}<div class="messages" role="region" aria-label="Notifications">{% for category,message in messages %}<div class="alert {{ category }}">{{ message }}</div>{% endfor %}</div>{% endif %}{% endwith %}
 {% block content %}{% endblock %}
 </main>
 
+{% if is_workspace %}
+<footer class="app-footer">
+  <span>&copy; {{ current_year }} SAC Management System · {{ college_name }}</span>
+  <span>Developed by Shrutika Pramod Kakade · Mobile No.: 9423351880</span>
+</footer>
+{% else %}
 <footer class="site-footer" id="college-footer" {% if request.endpoint == 'home' %}data-scroll-section{% endif %}>
   <div class="wrap footer-grid">
     <div class="footer-about">
@@ -105,6 +129,7 @@
     </div>
   </div>
 </footer>
+{% endif %}
 <button class="scroll-to-top" type="button" aria-label="Scroll to top" title="Scroll to top">
   <span aria-hidden="true">↑</span>
 </button>

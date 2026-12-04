@@ -1,12 +1,5 @@
 {% from "_icons.html" import icon %}
 <aside class="admin-sidebar" aria-label="Administration navigation">
-    <div class="admin-sidebar-user">
-        <span class="admin-avatar" aria-hidden="true">{{ (logged_user.username or '?')[:1]|upper }}</span>
-        <span class="admin-user-text">
-            <strong>{{ logged_user.username }}</strong>
-            <small>{{ 'Administrator' if logged_user.role == 'admin' else 'Class Teacher' }}{% if logged_user.assigned_class_name == '*' %} · All classes{% elif logged_user.assigned_class_name %} · {{ logged_user.assigned_class_name }}{% endif %}</small>
-        </span>
-    </div>
     <span class="admin-sidebar-title">Management</span>
     <a href="{{ url_for('admin_dashboard' if logged_user.role == 'admin' else 'teacher_dashboard') }}"
         {% if request.endpoint in ['admin_dashboard', 'teacher_dashboard'] %}class="active" aria-current="page"{% endif %}>{{ icon('grid', 18) }}<span>Dashboard</span></a>
