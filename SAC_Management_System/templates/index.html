@@ -2,14 +2,22 @@
 {% from "_icons.html" import icon %}
 {% block title %}Home | SAC Management System{% endblock %}
 {% set campus_photos = [
-    ('college-entrance.jpg', 'Main entrance', 'Entrance of the college building', 1086, 709),
     ('college-main-building.jpg', 'Campus building', 'Campus building with landscaped gardens', 1086, 637),
+    ('college-entrance.jpg', 'Main entrance', 'Entrance of the college building', 1086, 709),
     ('college-auditorium-1.jpg', 'Appasaheb Pawar Auditorium', 'Appasaheb Pawar Auditorium at night', 1448, 1086),
     ('college-arched-building.jpg', 'Library building', 'Library building with arched windows', 1086, 637),
     ('appasaheb-pawar-research-institute.jpg', 'Appasaheb Pawar College of Agriculture', 'Appasaheb Pawar College of Agriculture building', 1086, 637),
     ('college-campus-building.jpg', 'Campus lawns', 'Campus building seen across the lawns', 1086, 637),
 ] %}
 {% block content %}
+<div class="o-notice" role="note">
+    <div class="wrap o-notice-inner">
+        <span class="o-notice-tag">Notice</span>
+        <p>Online SAC card applications are open for Semesters I to VI. Complete your profile and upload a photograph before applying.</p>
+        <a href="#how-to-apply">How to apply {{ icon('arrow-right', 15) }}</a>
+    </div>
+</div>
+
 <section class="o-hero" id="home-top" data-scroll-section aria-labelledby="home-title">
     <div class="o-hero-media hero-slider" data-photo-slider role="region"
         aria-roledescription="carousel" aria-label="College campus photographs">
@@ -39,14 +47,14 @@
     </div>
     <div class="wrap o-hero-content">
         <div class="o-hero-copy">
-            <p class="o-hero-kicker">Welcome to the online</p>
-            <h2 id="home-title">SAC Management System</h2>
-            <p class="o-hero-lead">Apply for your semester-wise Student Academic Card online, follow its review by your class teacher, and download the approved card as a PDF.</p>
+            <p class="o-hero-kicker">Welcome to the SAC Management System</p>
+            <h2 id="home-title">Student Academic Card Portal</h2>
+            <p class="o-hero-lead">Fill your semester-wise SAC card online, track its approval by your class teacher, and download the approved card as a PDF.</p>
             <div class="o-hero-actions">
                 <a class="o-btn o-btn-primary" href="{{ url_for('register') }}">{{ icon('user-plus', 18) }} New Student Registration</a>
                 <a class="o-btn o-btn-light" href="{{ url_for('login') }}">{{ icon('login', 18) }} Student Sign In</a>
             </div>
-            <p class="o-hero-staff">Staff members: <a href="{{ url_for('teacher_login') }}">Teacher sign in</a> <span aria-hidden="true">·</span> <a href="{{ url_for('admin_login') }}">Administrator sign in</a></p>
+            <p class="o-hero-staff">{{ icon('shield', 16) }} Staff members: <a href="{{ url_for('teacher_login') }}">Teacher sign in</a> <span aria-hidden="true">·</span> <a href="{{ url_for('admin_login') }}">Administrator sign in</a></p>
         </div>
     </div>
 </section>
