@@ -19,6 +19,10 @@
     <a href="{{ url_for('admin_deletion_history') }}"
         {% if request.endpoint == 'admin_deletion_history' %}class="active" aria-current="page"{% endif %}>{{ icon('history', 18) }}<span>Deletion History</span></a>
     {% endif %}
+    {% if logged_user.role == 'admin' %}
+    <a href="{{ url_for('admin_syllabus') }}"
+        {% if request.endpoint in ['admin_syllabus', 'admin_syllabus_pattern'] %}class="active" aria-current="page"{% endif %}>{{ icon('book', 18) }}<span>SPPU Syllabus</span></a>
+    {% endif %}
     <span class="admin-sidebar-title">Account</span>
     <a href="{{ url_for('admin_subjects') }}">{{ icon('book', 18) }}<span>Subject Catalog</span></a>
     <a href="{{ url_for('change_password') }}"

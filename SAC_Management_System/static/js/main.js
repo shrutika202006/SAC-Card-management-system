@@ -843,4 +843,50 @@ document.addEventListener("DOMContentLoaded", () => {
         };
         tick();
     }
+
+    const syllabusPreview = document.querySelector("[data-syllabus-preview]");
+    if (syllabusPreview) {
+        const form = syllabusPreview.closest("form");
+        const field = name => form.querySelector(`[name="${name}"]`);
+        const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, ch => (
+            { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]
+        ));
+        const line = subject => `<li>${escapeHtml(subject.name)}${subject.course_code ? ` <code>${escapeHtml(subject.course_code)}</code>` : ""}${subject.credits ? ` · ${escapeHtml(subject.credits)} cr` : ""}</li>`;
+        const refresh = async () => {
+            const params = new URLSearchParams({
+                faculty: field("faculty")?.value || "",
+                class_name: field("class_name")?.value || "",
+                semester: field("semester")?.value || "",
+                academic_year: field("academic_year")?.value || "",
+            });
+            if (!params.get("class_name") || !params.get("semester") || !params.get("academic_year")) {
+                syllabusPreview.hidden = true;
+                return;
+            }
+            try {
+                const response = await fetch(`${syllabusPreview.dataset.url}?${params}`, { headers: { Accept: "application/json" } });
+                const data = await response.json();
+                syllabusPreview.hidden = false;
+                if (data.status !== "published") {
+                    syllabusPreview.innerHTML = `<p class="pending"><strong>Pending Syllabus Verification</strong> — the official subjects for this class and semester are not published yet. You can still create the card.</p>`;
+                    return;
+                }
+                const groups = data.groups.map(group => `<h4>${escapeHtml(group.title)} (choose ${group.choose})</h4><ul>${group.subjects.map(line).join("")}</ul>`).join("");
+                syllabusPreview.innerHTML = `<h4>Subjects for this semester (${escapeHtml(data.pattern)})</h4><ul>${data.compulsory.map(line).join("")}</ul>${groups}`;
+            } catch (error) {
+                syllabusPreview.hidden = true;
+            }
+        };
+        ["faculty", "class_name", "semester", "academic_year"].forEach(name => field(name)?.addEventListener("change", refresh));
+        window.setTimeout(refresh, 300);
+    }
+
+    document.querySelectorAll("[data-choose-limit]").forEach(box => {
+        box.addEventListener("change", () => {
+            const group = document.querySelectorAll(`input[name="${box.name}"]`);
+            const limit = Number(box.dataset.chooseLimit);
+            const checked = Array.from(group).filter(item => item.checked).length;
+            group.forEach(item => { if (!item.checked) item.disabled = checked >= limit; });
+        });
+    });
 });

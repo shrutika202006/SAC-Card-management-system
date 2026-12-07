@@ -1,3 +1,4 @@
+import io
 import math
 import os
 import smtplib
@@ -27,6 +28,7 @@ from sqlalchemy import Index, inspect, or_, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from dotenv import load_dotenv
 from werkzeug.security import generate_password_hash, check_password_hash
+from werkzeug.utils import secure_filename
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib import colors
@@ -595,6 +597,58 @@ class Subject(db.Model):
     credits = db.Column(db.String(20), default="")
 
 
+class SyllabusPattern(db.Model):
+    """One officially published SPPU syllabus version, e.g. "NEP 2024 Pattern"."""
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(120), nullable=False, unique=True)
+    # First admission year (e.g. 2024 for 2024-25) whose batch follows this pattern.
+    effective_from = db.Column(db.Integer, nullable=False)
+    source_note = db.Column(db.Text, default="")
+    status = db.Column(db.String(20), nullable=False, default="Draft")  # Draft / Published
+    created_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    published_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    published_by_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
+
+    subjects = db.relationship(
+        "SyllabusSubject", backref="pattern", cascade="all, delete-orphan",
+        order_by="SyllabusSubject.sort_order",
+    )
+    elective_groups = db.relationship(
+        "ElectiveGroupRule", backref="pattern", cascade="all, delete-orphan",
+    )
+
+
+class SyllabusSubject(db.Model):
+    """A subject in a syllabus pattern for one faculty, class and semester."""
+    id = db.Column(db.Integer, primary_key=True)
+    pattern_id = db.Column(db.Integer, db.ForeignKey("syllabus_pattern.id"), nullable=False, index=True)
+    faculty = db.Column(db.String(100), nullable=False)
+    class_name = db.Column(db.String(100), nullable=False)
+    semester = db.Column(db.String(30), nullable=False)
+    category = db.Column(db.String(60), default="")
+    name = db.Column(db.String(200), nullable=False)
+    course_code = db.Column(db.String(60), default="")
+    credits = db.Column(db.String(20), default="")
+    subject_type = db.Column(db.String(20), nullable=False, default="Compulsory")  # Compulsory / Optional
+    elective_group = db.Column(db.String(60), nullable=True)
+    sort_order = db.Column(db.Integer, nullable=False, default=0)
+    is_verified = db.Column(db.Boolean, nullable=False, default=False)
+    verified_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    verified_by_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
+
+
+class ElectiveGroupRule(db.Model):
+    """How many optional subjects a student must pick from one elective group."""
+    id = db.Column(db.Integer, primary_key=True)
+    pattern_id = db.Column(db.Integer, db.ForeignKey("syllabus_pattern.id"), nullable=False, index=True)
+    faculty = db.Column(db.String(100), nullable=False)
+    class_name = db.Column(db.String(100), nullable=False)
+    semester = db.Column(db.String(30), nullable=False)
+    group_key = db.Column(db.String(60), nullable=False)
+    title = db.Column(db.String(150), default="")
+    choose_count = db.Column(db.Integer, nullable=False, default=1)
+
+
 class PasswordResetOTP(db.Model):
     """One-time password for a student's forgotten-password reset."""
     id = db.Column(db.Integer, primary_key=True)
@@ -624,6 +678,8 @@ class StudentSubject(db.Model):
     credits = db.Column(db.String(20), default="")
     marks_obtained = db.Column(db.String(20), default="")
     maximum_marks = db.Column(db.String(20), default="")
+    catalog_subject_id = db.Column(db.Integer, nullable=True)
+    subject_type = db.Column(db.String(20), default="")
     grade = db.Column(db.String(30), default="")
     result = db.Column(db.String(30), default="")
 
@@ -882,6 +938,132 @@ def can_access_record(user, record):
             )
         )
     )
+
+
+# --------------------------------------------------
+# SPPU syllabus: applicable pattern and subject lists
+# --------------------------------------------------
+
+SYLLABUS_CATEGORIES = (
+    "Major", "Major Practical", "Major Elective", "Minor", "Open Elective (OE)",
+    "Generic Elective (GE)", "Vocational Skill (VSC)", "Skill Enhancement (SEC)",
+    "Ability Enhancement (AEC)", "Value Education (VEC)", "Indian Knowledge System (IKS)",
+    "Co-curricular (CC)", "Field Project (FP)", "On Job Training (OJT)",
+    "Community Engagement (CEP)", "Research Project (RP)", "Core", "Discipline Specific Elective (DSE)",
+    "Other",
+)
+SUBJECT_TYPES = ("Compulsory", "Optional")
+ROMAN_SEMESTERS = {str(index + 1): name.split()[-1] for index, name in enumerate(SEMESTERS)}
+FACULTY_ALIASES = {
+    "bcs": "BCS / B.Sc. Computer Science",
+    "b.sc. computer science": "BCS / B.Sc. Computer Science",
+    "bsc computer science": "BCS / B.Sc. Computer Science",
+    "bsc cs": "BCS / B.Sc. Computer Science",
+    "ba": "B.A.", "b.a": "B.A.", "bcom": "B.Com.", "b.com": "B.Com.",
+    "bsc": "B.Sc.", "b.sc": "B.Sc.", "bvoc": "B.Voc.", "b.voc": "B.Voc.",
+    "home science": "Home Science", "bca": "BCA",
+}
+
+
+def normalize_faculty(value):
+    text_value = (value or "").strip()
+    for faculty in FACULTIES:
+        if faculty.lower() == text_value.lower():
+            return faculty
+    key = text_value.lower().rstrip(".")
+    return FACULTY_ALIASES.get(key) or FACULTY_ALIASES.get(key.replace(".", "")) or ""
+
+
+def normalize_class(faculty, value):
+    text_value = re.sub(r"\s+", " ", (value or "").strip()).lower()
+    for class_name in FACULTY_CLASSES.get(faculty, ()):
+        if class_name.lower() == text_value or class_name.lower().replace(" ", "") == text_value.replace(" ", ""):
+            return class_name
+    return ""
+
+
+def normalize_semester(value):
+    text_value = (value or "").strip()
+    for semester in SEMESTERS:
+        if semester.lower() == text_value.lower():
+            return semester
+    match = re.search(r"(\d+|[ivx]+)\s*$", text_value, re.IGNORECASE)
+    if not match:
+        return ""
+    token = match.group(1).upper()
+    roman = ROMAN_SEMESTERS.get(token, token)
+    candidate = f"Semester {roman}"
+    return candidate if candidate in SEMESTERS else ""
+
+
+def class_year_index(class_name):
+    name = (class_name or "").strip().upper()
+    if name.startswith("SY"):
+        return 1
+    if name.startswith("TY"):
+        return 2
+    if name.startswith("FOURTH"):
+        return 3
+    return 0
+
+
+def admission_year_for(class_name, academic_year):
+    match = re.match(r"(\d{4})", academic_year or "")
+    if not match:
+        return None
+    return int(match.group(1)) - class_year_index(class_name)
+
+
+def applicable_syllabus_pattern(faculty, class_name, semester, academic_year):
+    """Latest published pattern that applies to this batch and has verified subjects."""
+    admission_year = admission_year_for(class_name, academic_year)
+    query = SyllabusPattern.query.filter_by(status="Published")
+    if admission_year:
+        query = query.filter(SyllabusPattern.effective_from <= admission_year)
+    for pattern in query.order_by(SyllabusPattern.effective_from.desc()).all():
+        has_subjects = SyllabusSubject.query.filter_by(
+            pattern_id=pattern.id, faculty=faculty, class_name=class_name,
+            semester=semester, is_verified=True,
+        ).first()
+        if has_subjects:
+            return pattern
+    return None
+
+
+def syllabus_offering(faculty, class_name, semester, academic_year):
+    """Compulsory subjects and elective groups for one class and semester, or None."""
+    pattern = applicable_syllabus_pattern(faculty, class_name, semester, academic_year)
+    if not pattern:
+        return None
+    subjects = SyllabusSubject.query.filter_by(
+        pattern_id=pattern.id, faculty=faculty, class_name=class_name,
+        semester=semester, is_verified=True,
+    ).order_by(SyllabusSubject.sort_order, SyllabusSubject.id).all()
+    rules = {
+        rule.group_key: rule
+        for rule in ElectiveGroupRule.query.filter_by(
+            pattern_id=pattern.id, faculty=faculty, class_name=class_name, semester=semester,
+        )
+    }
+    compulsory, groups = [], {}
+    for subject in subjects:
+        if subject.subject_type == "Optional":
+            key = subject.elective_group or "Optional subjects"
+            rule = rules.get(key)
+            group = groups.setdefault(key, {
+                "key": key,
+                "title": (rule.title if rule and rule.title else key),
+                "choose": max(1, rule.choose_count if rule else 1),
+                "subjects": [],
+            })
+            group["subjects"].append(subject)
+        else:
+            compulsory.append(subject)
+    return {"pattern": pattern, "compulsory": compulsory, "groups": list(groups.values())}
+
+
+def syllabus_status_label(faculty, class_name, semester, academic_year):
+    return "Published" if syllabus_offering(faculty, class_name, semester, academic_year) else "Pending Syllabus Verification"
 
 
 def owns_record(user, record):
@@ -1981,6 +2163,13 @@ def subjects(sac_id):
         flash("Complete the required academic information before continuing.", "error")
         return redirect(url_for("edit_sac", sac_id=record.id, complete="1"))
 
+    student = record.student
+    offering = syllabus_offering(
+        student.faculty, student.class_name, record.semester, record.academic_year
+    )
+    if offering:
+        return catalog_subjects_page(record, offering)
+
     if request.method == "POST":
         entries = []
         seen_ids = set()
@@ -2042,7 +2231,104 @@ def subjects(sac_id):
         flash("Subject entries saved.", "success")
         return redirect(url_for("sac_preview", sac_id=record.id))
 
-    return render_template("subjects.html", record=record)
+    return render_template(
+        "subjects.html",
+        record=record,
+        syllabus_pending=True,
+        student=student,
+    )
+
+
+def catalog_subjects_page(record, offering):
+    """Official-syllabus subject selection: compulsory subjects plus elective choices."""
+    selected_ids = {
+        subject.catalog_subject_id for subject in record.subjects if subject.catalog_subject_id
+    }
+    errors = {}
+    if request.method == "POST":
+        chosen = {}
+        for group in offering["groups"]:
+            allowed = {subject.id: subject for subject in group["subjects"]}
+            picked = []
+            for value in request.form.getlist(f"group_{group['key']}"):
+                if value.isdigit() and int(value) in allowed and allowed[int(value)] not in picked:
+                    picked.append(allowed[int(value)])
+            if len(picked) != group["choose"]:
+                errors[group["key"]] = (
+                    f"Select exactly one subject from {group['title']}."
+                    if group["choose"] == 1
+                    else f"Select exactly {group['choose']} subjects from {group['title']}."
+                )
+            chosen[group["key"]] = picked
+        if not errors:
+            for subject in list(record.subjects):
+                db.session.delete(subject)
+            db.session.flush()
+            final = list(offering["compulsory"]) + [
+                subject for group in offering["groups"] for subject in chosen[group["key"]]
+            ]
+            for catalog in final:
+                db.session.add(StudentSubject(
+                    sac_id=record.id,
+                    vertical=catalog.category or "",
+                    name=catalog.name,
+                    basket_title=catalog.category or "",
+                    course_code=catalog.course_code or "",
+                    credits=catalog.credits or "",
+                    catalog_subject_id=catalog.id,
+                    subject_type=catalog.subject_type,
+                ))
+            db.session.commit()
+            flash("Subjects saved from the official syllabus.", "success")
+            return redirect(url_for("sac_preview", sac_id=record.id))
+        selected_ids = {
+            int(value)
+            for group in offering["groups"]
+            for value in request.form.getlist(f"group_{group['key']}")
+            if value.isdigit()
+        }
+    total_credits = sum(
+        float(subject.credits) for subject in offering["compulsory"]
+        if re.fullmatch(r"\d+(\.\d+)?", subject.credits or "")
+    )
+    return render_template(
+        "subjects_catalog.html",
+        record=record,
+        offering=offering,
+        selected_ids=selected_ids,
+        errors=errors,
+        compulsory_credits=total_credits,
+    ), (400 if errors else 200)
+
+
+@app.route("/api/syllabus")
+def syllabus_api():
+    """Subjects offered for a faculty, class, semester and academic year (for live previews)."""
+    if not login_required():
+        abort(401)
+    faculty = request.args.get("faculty", "")
+    class_name = request.args.get("class_name", "")
+    semester = request.args.get("semester", "")
+    academic_year = request.args.get("academic_year", "")
+    offering = syllabus_offering(faculty, class_name, semester, academic_year)
+    if not offering:
+        return jsonify({"status": "pending", "message": "Pending Syllabus Verification"})
+
+    def as_dict(subject):
+        return {
+            "id": subject.id, "name": subject.name, "course_code": subject.course_code,
+            "credits": subject.credits, "category": subject.category,
+        }
+    return jsonify({
+        "status": "published",
+        "pattern": offering["pattern"].name,
+        "compulsory": [as_dict(subject) for subject in offering["compulsory"]],
+        "groups": [
+            {"title": group["title"], "choose": group["choose"],
+             "subjects": [as_dict(subject) for subject in group["subjects"]]}
+            for group in offering["groups"]
+        ],
+    })
 
 
 # --------------------------------------------------
@@ -2315,44 +2601,40 @@ def download_sac(sac_id):
 
     story.append(Paragraph("Subject Details", styles["Heading2"]))
     subject_rows = [[
-        Paragraph("Subject Code", styles["Normal"]),
+        Paragraph("Sr.", styles["Normal"]),
+        Paragraph("Course Code", styles["Normal"]),
         Paragraph("Subject Name", styles["Normal"]),
-        Paragraph("Type", styles["Normal"]),
         Paragraph("Credits", styles["Normal"]),
-        Paragraph("Marks Obtained", styles["Normal"]),
-        Paragraph("Maximum Marks", styles["Normal"]),
-        Paragraph("Grade", styles["Normal"]),
-        Paragraph("Result", styles["Normal"]),
     ]]
-    for subject in record.subjects:
+    total_credits = 0.0
+    for index, subject in enumerate(record.subjects, start=1):
+        name = subject.name or "-"
+        if subject.subject_type == "Optional":
+            name = f"{name} (Optional)"
         subject_rows.append([
-            sac_pdf_table_value(value, styles)
-            for value in (
-                subject.course_code or subject.code or "-",
-                subject.name or "-",
-                VERTICALS.get(subject.vertical, subject.vertical),
-                subject.credits or "-",
-                subject.marks_obtained or "-",
-                subject.maximum_marks or "-",
-                subject.grade or "-",
-                subject.result or "-",
-            )
+            str(index),
+            sac_pdf_table_value(subject.course_code or subject.code or "-", styles),
+            sac_pdf_value_paragraph(name, styles, fontSize=8, leading=10),
+            subject.credits or "-",
         ])
+        if re.fullmatch(r"\d+(\.\d+)?", subject.credits or ""):
+            total_credits += float(subject.credits)
     if len(subject_rows) == 1:
-        subject_rows.append([
-            value
-            for value in ("-", "No subject data available", "-", "-", "-", "-", "-", "-")
-        ])
-    subject_table = LongTable(subject_rows, colWidths=[54, 122, 62, 38, 62, 62, 38, 56], repeatRows=1)
+        subject_rows.append(["-", "-", "No subject data available", "-"])
+    elif total_credits:
+        subject_rows.append(["", "", Paragraph("<b>Total credits</b>", styles["Normal"]),
+                             f"{total_credits:g}"])
+    subject_table = LongTable(subject_rows, colWidths=[30, 110, 300, 54], repeatRows=1)
     subject_table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#174f35")),
         ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
         ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-        ("FONTSIZE", (0, 0), (-1, -1), 7),
+        ("FONTSIZE", (0, 0), (-1, -1), 8),
         ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#91a59a")),
         ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f3f7f5")]),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("ALIGN", (3, 1), (6, -1), "CENTER"),
+        ("ALIGN", (0, 1), (0, -1), "CENTER"),
+        ("ALIGN", (3, 1), (3, -1), "CENTER"),
         ("TOPPADDING", (0, 0), (-1, -1), 4),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
     ]))
@@ -3492,6 +3774,534 @@ def admin_action(sac_id, action):
 # Admin subject catalog
 # --------------------------------------------------
 
+# --------------------------------------------------
+# Admin: SPPU syllabus management
+# --------------------------------------------------
+
+CLASS_SEMESTERS = {0: ("Semester I", "Semester II"), 1: ("Semester III", "Semester IV"),
+                   2: ("Semester V", "Semester VI"), 3: ("Semester VII", "Semester VIII")}
+SYLLABUS_IMPORT_COLUMNS = (
+    "Faculty", "Class", "Semester", "Category", "Subject Name", "Course Code",
+    "Credits", "Type", "Elective Group", "Choose Count",
+)
+CODE_CATEGORY_HINTS = (
+    ("MJP", "Major Practical"), ("MJ", "Major"), ("MN", "Minor"), ("OE", "Open Elective (OE)"),
+    ("VSC", "Vocational Skill (VSC)"), ("SEC", "Skill Enhancement (SEC)"),
+    ("AEC", "Ability Enhancement (AEC)"), ("VEC", "Value Education (VEC)"),
+    ("IKS", "Indian Knowledge System (IKS)"), ("CC", "Co-curricular (CC)"),
+    ("FP", "Field Project (FP)"), ("OJT", "On Job Training (OJT)"), ("CEP", "Community Engagement (CEP)"),
+    ("RP", "Research Project (RP)"),
+)
+
+
+def require_syllabus_admin():
+    user = login_required()
+    if not user:
+        return None, redirect(login_redirect_url())
+    if user.role != "admin":
+        abort(403)
+    return user, None
+
+
+def class_semesters(class_name):
+    return CLASS_SEMESTERS.get(class_year_index(class_name), ())
+
+
+def syllabus_coverage(pattern):
+    counts = {}
+    for faculty, class_name, semester, verified, total in db.session.query(
+        SyllabusSubject.faculty, SyllabusSubject.class_name, SyllabusSubject.semester,
+        db.func.sum(db.case((SyllabusSubject.is_verified.is_(True), 1), else_=0)),
+        db.func.count(SyllabusSubject.id),
+    ).filter(SyllabusSubject.pattern_id == pattern.id).group_by(
+        SyllabusSubject.faculty, SyllabusSubject.class_name, SyllabusSubject.semester
+    ):
+        counts[(faculty, class_name, semester)] = (int(verified or 0), int(total or 0))
+    rows = []
+    for faculty, class_names in FACULTY_CLASSES.items():
+        for class_name in class_names:
+            cells = []
+            for semester in class_semesters(class_name):
+                verified, total = counts.get((faculty, class_name, semester), (0, 0))
+                state = "empty" if total == 0 else ("verified" if verified == total else "draft")
+                cells.append({"semester": semester, "verified": verified, "total": total, "state": state})
+            rows.append({"faculty": faculty, "class_name": class_name, "cells": cells})
+    return rows
+
+
+def guess_category(course_code):
+    suffix = re.sub(r"[^A-Z]", "", (course_code or "").upper().split("-")[-1] if "-" in (course_code or "") else re.sub(r"^[A-Z]+\d+", "", (course_code or "").upper()))
+    for hint, category in CODE_CATEGORY_HINTS:
+        if suffix.startswith(hint):
+            return category
+    return ""
+
+
+def upsert_syllabus_subject(pattern, values, sort_order):
+    """Insert or update a subject; any change requires re-verification."""
+    query = SyllabusSubject.query.filter_by(
+        pattern_id=pattern.id, faculty=values["faculty"],
+        class_name=values["class_name"], semester=values["semester"],
+    )
+    existing = (
+        query.filter(db.func.lower(SyllabusSubject.course_code) == values["course_code"].lower()).first()
+        if values["course_code"] else
+        query.filter(db.func.lower(SyllabusSubject.name) == values["name"].lower()).first()
+    )
+    subject = existing or SyllabusSubject(pattern_id=pattern.id, sort_order=sort_order)
+    for field in ("faculty", "class_name", "semester", "category", "name", "course_code",
+                  "credits", "subject_type", "elective_group"):
+        setattr(subject, field, values[field])
+    subject.is_verified = False
+    subject.verified_at = None
+    subject.verified_by_id = None
+    if not existing:
+        db.session.add(subject)
+    return existing is None
+
+
+def upsert_group_rule(pattern, faculty, class_name, semester, group_key, choose_count, title=""):
+    rule = ElectiveGroupRule.query.filter_by(
+        pattern_id=pattern.id, faculty=faculty, class_name=class_name,
+        semester=semester, group_key=group_key,
+    ).first()
+    if not rule:
+        rule = ElectiveGroupRule(pattern_id=pattern.id, faculty=faculty, class_name=class_name,
+                                 semester=semester, group_key=group_key)
+        db.session.add(rule)
+    rule.choose_count = max(1, choose_count)
+    if title:
+        rule.title = title
+    return rule
+
+
+def parse_subject_values(raw):
+    """Validate one subject row (from a form or an import). Returns (values, error)."""
+    faculty = normalize_faculty(raw.get("faculty"))
+    if not faculty:
+        return None, f"Unknown faculty '{raw.get('faculty', '')}'."
+    class_name = normalize_class(faculty, raw.get("class_name"))
+    if not class_name:
+        return None, f"Unknown class '{raw.get('class_name', '')}' for {faculty}."
+    semester = normalize_semester(raw.get("semester"))
+    if not semester:
+        return None, f"Unknown semester '{raw.get('semester', '')}'."
+    name = re.sub(r"\s+", " ", str(raw.get("name") or "")).strip()[:200]
+    if not name:
+        return None, "Subject name is required."
+    course_code = re.sub(r"\s+", " ", str(raw.get("course_code") or "")).strip()[:60]
+    credits = str(raw.get("credits") or "").strip()
+    if credits.endswith(".0"):
+        credits = credits[:-2]
+    if credits and not re.fullmatch(r"\d+(\.\d+)?", credits):
+        return None, f"Credits must be a number for '{name}'."
+    subject_type = "Optional" if str(raw.get("subject_type") or "").strip().lower().startswith("opt") else "Compulsory"
+    elective_group = str(raw.get("elective_group") or "").strip()[:60] or None
+    if subject_type == "Optional" and not elective_group:
+        elective_group = "Optional subjects"
+    category = str(raw.get("category") or "").strip()[:60] or guess_category(course_code)
+    return {
+        "faculty": faculty, "class_name": class_name, "semester": semester,
+        "category": category, "name": name, "course_code": course_code, "credits": credits,
+        "subject_type": subject_type, "elective_group": elective_group if subject_type == "Optional" else None,
+    }, None
+
+
+def read_import_rows(upload):
+    """Rows from an uploaded .xlsx or .csv using the template's column names."""
+    filename = (upload.filename or "").lower()
+    keys = {
+        "faculty": "faculty", "class": "class_name", "semester": "semester", "category": "category",
+        "subject name": "name", "course code": "course_code", "credits": "credits",
+        "type": "subject_type", "elective group": "elective_group", "choose count": "choose_count",
+    }
+    if filename.endswith(".csv"):
+        import csv
+        text_stream = io.TextIOWrapper(upload.stream, encoding="utf-8-sig")
+        table = list(csv.reader(text_stream))
+    elif filename.endswith(".xlsx"):
+        from openpyxl import load_workbook
+        workbook = load_workbook(upload.stream, read_only=True, data_only=True)
+        table = [list(row) for row in workbook.active.iter_rows(values_only=True)]
+    else:
+        raise ValueError("Upload the syllabus as an Excel (.xlsx) or CSV file.")
+    header_index = None
+    for index, row in enumerate(table[:15]):
+        labels = [str(cell or "").strip().lower() for cell in row]
+        if "subject name" in labels and "faculty" in labels:
+            header_index = index
+            break
+    if header_index is None:
+        raise ValueError("The header row (Faculty, Class, Semester, ..., Subject Name) was not found. Use the template.")
+    header = [keys.get(str(cell or "").strip().lower()) for cell in table[header_index]]
+    rows = []
+    for offset, row in enumerate(table[header_index + 1:], start=header_index + 2):
+        values = {key: (row[i] if i < len(row) else None) for i, key in enumerate(header) if key}
+        if not any(str(value or "").strip() for value in values.values()):
+            continue
+        rows.append((offset, values))
+    return rows
+
+
+@app.route("/admin/syllabus", methods=["GET", "POST"])
+def admin_syllabus():
+    user, response = require_syllabus_admin()
+    if response:
+        return response
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()[:120]
+        effective_from = request.form.get("effective_from", "").strip()
+        if not name or not re.fullmatch(r"20\d{2}", effective_from):
+            flash("Enter a pattern name and the first admission year (e.g. 2024).", "error")
+        elif SyllabusPattern.query.filter(db.func.lower(SyllabusPattern.name) == name.lower()).first():
+            flash("A syllabus pattern with this name already exists.", "error")
+        else:
+            pattern = SyllabusPattern(
+                name=name, effective_from=int(effective_from),
+                source_note=request.form.get("source_note", "").strip()[:2000],
+                status="Draft", created_at=datetime.now(timezone.utc),
+            )
+            db.session.add(pattern)
+            db.session.commit()
+            flash("Syllabus pattern created. Import or add its subjects next.", "success")
+            return redirect(url_for("admin_syllabus_pattern", pattern_id=pattern.id))
+    patterns = SyllabusPattern.query.order_by(SyllabusPattern.effective_from.desc()).all()
+    summary = {}
+    for pattern in patterns:
+        total = SyllabusSubject.query.filter_by(pattern_id=pattern.id).count()
+        verified = SyllabusSubject.query.filter_by(pattern_id=pattern.id, is_verified=True).count()
+        summary[pattern.id] = {"total": total, "verified": verified}
+    return render_template("admin_syllabus.html", patterns=patterns, summary=summary)
+
+
+@app.route("/admin/syllabus/template.xlsx")
+def syllabus_template():
+    user, response = require_syllabus_admin()
+    if response:
+        return response
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Syllabus"
+    sheet.append(list(SYLLABUS_IMPORT_COLUMNS))
+    for cell in sheet[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="10264A")
+    widths = (28, 16, 14, 26, 44, 18, 9, 13, 22, 13)
+    for index, width in enumerate(widths, start=1):
+        sheet.column_dimensions[get_column_letter(index)].width = width
+    guide = workbook.create_sheet("How to fill")
+    for line in (
+        "Copy subjects exactly as printed in the official SPPU syllabus PDF. Do not guess names or codes.",
+        "Faculty: one of " + ", ".join(FACULTIES) + " (BCS, BA, BCom, BSc, BVoc are also accepted).",
+        "Class: e.g. FYBCS, SYBCS, TYBCA, FYBA, SYBCom, TY Home Science.",
+        "Semester: Semester I ... Semester VIII (or 1-8 / III).",
+        "Category: Major, Major Practical, Minor, Open Elective (OE), VSC, SEC, AEC, VEC, IKS, CC, FP, OJT ...",
+        "Type: Compulsory or Optional.",
+        "Elective Group: same name for subjects the student chooses between, e.g. 'BCS Optional'.",
+        "Choose Count: how many subjects the student must pick from that group (BCS Maths/Electronics = 1).",
+        "Imported subjects stay unverified until an administrator verifies and publishes them.",
+    ):
+        guide.append([line])
+    guide.column_dimensions["A"].width = 120
+    output = BytesIO()
+    workbook.save(output)
+    return file_download_response(
+        output.getvalue(), "SPPU_Syllabus_Import_Template.xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+@app.route("/admin/syllabus/<int:pattern_id>")
+def admin_syllabus_pattern(pattern_id):
+    user, response = require_syllabus_admin()
+    if response:
+        return response
+    pattern = db.session.get(SyllabusPattern, pattern_id) or abort(404)
+    faculty = normalize_faculty(request.args.get("faculty")) or FACULTIES[0]
+    class_name = normalize_class(faculty, request.args.get("class_name")) or FACULTY_CLASSES[faculty][0]
+    semester = normalize_semester(request.args.get("semester"))
+    if semester not in class_semesters(class_name):
+        semester = class_semesters(class_name)[0]
+    subjects = SyllabusSubject.query.filter_by(
+        pattern_id=pattern.id, faculty=faculty, class_name=class_name, semester=semester,
+    ).order_by(SyllabusSubject.sort_order, SyllabusSubject.id).all()
+    rules = ElectiveGroupRule.query.filter_by(
+        pattern_id=pattern.id, faculty=faculty, class_name=class_name, semester=semester,
+    ).all()
+    groups_in_use = sorted({s.elective_group for s in subjects if s.subject_type == "Optional" and s.elective_group})
+    return render_template(
+        "admin_syllabus_pattern.html",
+        pattern=pattern,
+        coverage=syllabus_coverage(pattern),
+        faculty=faculty, class_name=class_name, semester=semester,
+        semester_options=class_semesters(class_name),
+        subjects=subjects, rules={rule.group_key: rule for rule in rules},
+        groups_in_use=groups_in_use,
+        categories=SYLLABUS_CATEGORIES, subject_types=SUBJECT_TYPES,
+        unverified=sum(1 for s in subjects if not s.is_verified),
+        import_columns=SYLLABUS_IMPORT_COLUMNS,
+    )
+
+
+def back_to_pattern(pattern, faculty=None, class_name=None, semester=None):
+    return redirect(url_for(
+        "admin_syllabus_pattern", pattern_id=pattern.id,
+        faculty=faculty or request.form.get("faculty"),
+        class_name=class_name or request.form.get("class_name"),
+        semester=semester or request.form.get("semester"),
+    ))
+
+
+@app.route("/admin/syllabus/<int:pattern_id>/subjects", methods=["POST"])
+def admin_syllabus_subject(pattern_id):
+    user, response = require_syllabus_admin()
+    if response:
+        return response
+    pattern = db.session.get(SyllabusPattern, pattern_id) or abort(404)
+    action = request.form.get("action", "add")
+    if action == "delete":
+        subject = db.session.get(SyllabusSubject, request.form.get("subject_id", type=int))
+        if subject and subject.pattern_id == pattern.id:
+            db.session.delete(subject)
+            db.session.commit()
+            flash("Subject removed from this syllabus.", "success")
+        return back_to_pattern(pattern)
+    values, error = parse_subject_values({
+        "faculty": request.form.get("faculty"), "class_name": request.form.get("class_name"),
+        "semester": request.form.get("semester"), "category": request.form.get("category"),
+        "name": request.form.get("name"), "course_code": request.form.get("course_code"),
+        "credits": request.form.get("credits"), "subject_type": request.form.get("subject_type"),
+        "elective_group": request.form.get("elective_group"),
+    })
+    if error:
+        flash(error, "error")
+        return back_to_pattern(pattern)
+    if action == "update":
+        subject = db.session.get(SyllabusSubject, request.form.get("subject_id", type=int))
+        if not subject or subject.pattern_id != pattern.id:
+            abort(404)
+        for field, value in values.items():
+            setattr(subject, field, value)
+        subject.is_verified = False
+        subject.verified_at = None
+        flash("Subject updated. Verify this semester again before students can use it.", "success")
+    else:
+        count = SyllabusSubject.query.filter_by(pattern_id=pattern.id).count()
+        upsert_syllabus_subject(pattern, values, count + 1)
+        flash("Subject added as unverified.", "success")
+    if values["subject_type"] == "Optional":
+        choose = request.form.get("choose_count", type=int)
+        if choose:
+            upsert_group_rule(pattern, values["faculty"], values["class_name"], values["semester"],
+                              values["elective_group"], choose)
+    db.session.commit()
+    return back_to_pattern(pattern, values["faculty"], values["class_name"], values["semester"])
+
+
+@app.route("/admin/syllabus/<int:pattern_id>/groups", methods=["POST"])
+def admin_syllabus_group(pattern_id):
+    user, response = require_syllabus_admin()
+    if response:
+        return response
+    pattern = db.session.get(SyllabusPattern, pattern_id) or abort(404)
+    faculty = normalize_faculty(request.form.get("faculty"))
+    class_name = normalize_class(faculty, request.form.get("class_name"))
+    semester = normalize_semester(request.form.get("semester"))
+    group_key = request.form.get("group_key", "").strip()[:60]
+    choose = request.form.get("choose_count", type=int) or 1
+    if not (faculty and class_name and semester and group_key) or choose < 1 or choose > 10:
+        flash("Choose a valid elective group and number of subjects.", "error")
+        return back_to_pattern(pattern)
+    upsert_group_rule(pattern, faculty, class_name, semester, group_key, choose,
+                      request.form.get("title", "").strip()[:150])
+    db.session.commit()
+    flash(f"Rule saved: students choose exactly {choose} from {group_key}.", "success")
+    return back_to_pattern(pattern, faculty, class_name, semester)
+
+
+@app.route("/admin/syllabus/<int:pattern_id>/verify", methods=["POST"])
+def admin_syllabus_verify(pattern_id):
+    user, response = require_syllabus_admin()
+    if response:
+        return response
+    pattern = db.session.get(SyllabusPattern, pattern_id) or abort(404)
+    faculty = normalize_faculty(request.form.get("faculty"))
+    class_name = normalize_class(faculty, request.form.get("class_name"))
+    semester = normalize_semester(request.form.get("semester"))
+    subjects = SyllabusSubject.query.filter_by(
+        pattern_id=pattern.id, faculty=faculty, class_name=class_name, semester=semester,
+    ).all()
+    if not subjects:
+        flash("There are no subjects to verify for this semester.", "error")
+        return back_to_pattern(pattern)
+    verify = request.form.get("action") != "unverify"
+    if verify:
+        optional_groups = {s.elective_group for s in subjects if s.subject_type == "Optional"}
+        for group_key in optional_groups:
+            rule = ElectiveGroupRule.query.filter_by(
+                pattern_id=pattern.id, faculty=faculty, class_name=class_name,
+                semester=semester, group_key=group_key,
+            ).first()
+            group_size = sum(1 for s in subjects if s.elective_group == group_key)
+            if rule and rule.choose_count > group_size:
+                flash(f"Group '{group_key}' asks for {rule.choose_count} choices but has only {group_size} subjects.", "error")
+                return back_to_pattern(pattern)
+    now = datetime.now(timezone.utc)
+    for subject in subjects:
+        subject.is_verified = verify
+        subject.verified_at = now if verify else None
+        subject.verified_by_id = user.id if verify else None
+    db.session.commit()
+    flash(
+        f"{class_name} {semester}: {len(subjects)} subject(s) verified against the official syllabus."
+        if verify else f"{class_name} {semester} moved back to Pending Syllabus Verification.",
+        "success",
+    )
+    return back_to_pattern(pattern, faculty, class_name, semester)
+
+
+@app.route("/admin/syllabus/<int:pattern_id>/status", methods=["POST"])
+def admin_syllabus_status(pattern_id):
+    user, response = require_syllabus_admin()
+    if response:
+        return response
+    pattern = db.session.get(SyllabusPattern, pattern_id) or abort(404)
+    action = request.form.get("action")
+    if action == "publish":
+        if not SyllabusSubject.query.filter_by(pattern_id=pattern.id, is_verified=True).first():
+            flash("Verify at least one class and semester before publishing this pattern.", "error")
+        else:
+            pattern.status = "Published"
+            pattern.published_at = datetime.now(timezone.utc)
+            pattern.published_by_id = user.id
+            flash("Pattern published. Students in matching batches now see its verified subjects.", "success")
+    elif action == "unpublish":
+        pattern.status = "Draft"
+        flash("Pattern moved back to draft. Students no longer see it.", "success")
+    elif action == "details":
+        pattern.source_note = request.form.get("source_note", "").strip()[:2000]
+        effective_from = request.form.get("effective_from", "").strip()
+        if re.fullmatch(r"20\d{2}", effective_from):
+            pattern.effective_from = int(effective_from)
+        flash("Pattern details saved.", "success")
+    elif action == "delete":
+        if pattern.status == "Published":
+            flash("Unpublish the pattern before deleting it.", "error")
+        else:
+            db.session.delete(pattern)
+            db.session.commit()
+            flash("Draft syllabus pattern deleted.", "success")
+            return redirect(url_for("admin_syllabus"))
+    db.session.commit()
+    return redirect(url_for("admin_syllabus_pattern", pattern_id=pattern.id))
+
+
+@app.route("/admin/syllabus/<int:pattern_id>/import", methods=["POST"])
+def admin_syllabus_import(pattern_id):
+    user, response = require_syllabus_admin()
+    if response:
+        return response
+    pattern = db.session.get(SyllabusPattern, pattern_id) or abort(404)
+    upload = request.files.get("file")
+    if not upload or not upload.filename:
+        flash("Choose the filled Excel or CSV file to import.", "error")
+        return back_to_pattern(pattern)
+    try:
+        rows = read_import_rows(upload)
+    except (ValueError, OSError, KeyError) as error:
+        flash(str(error) if isinstance(error, ValueError) else "The file could not be read.", "error")
+        return back_to_pattern(pattern)
+    added = updated = 0
+    problems = []
+    start = SyllabusSubject.query.filter_by(pattern_id=pattern.id).count()
+    for line, raw in rows:
+        values, error = parse_subject_values(raw)
+        if error:
+            problems.append(f"Row {line}: {error}")
+            continue
+        if upsert_syllabus_subject(pattern, values, start + added + 1):
+            added += 1
+        else:
+            updated += 1
+        choose = str(raw.get("choose_count") or "").strip()
+        if values["subject_type"] == "Optional" and re.fullmatch(r"\d+(\.0)?", choose):
+            upsert_group_rule(pattern, values["faculty"], values["class_name"], values["semester"],
+                              values["elective_group"], int(float(choose)))
+    db.session.commit()
+    flash(f"Import finished: {added} added, {updated} updated. All imported subjects are unverified until you verify them.", "success")
+    for problem in problems[:8]:
+        flash(problem, "warning")
+    if len(problems) > 8:
+        flash(f"{len(problems) - 8} more rows were skipped.", "warning")
+    return redirect(url_for("admin_syllabus_pattern", pattern_id=pattern.id))
+
+
+PDF_SUBJECT_LINE = re.compile(
+    r"^\s*(?:\d+\s+)?(?P<code>[A-Z]{2,6}[- ]?\d{2,4}[- ]?[A-Z]{0,4}(?:[- ]?[A-Z]{1,3})?)\s+"
+    r"(?P<name>.+?)\s+(?P<credits>\d(?:\.\d)?)\s*(?:\d+\s*)*$"
+)
+
+
+def extract_pdf_subjects(stream):
+    from pypdf import PdfReader
+    reader = PdfReader(stream)
+    found, seen = [], set()
+    for page in reader.pages[:60]:
+        for line in (page.extract_text() or "").splitlines():
+            match = PDF_SUBJECT_LINE.match(line.strip())
+            if not match:
+                continue
+            code = re.sub(r"\s+", "", match.group("code"))
+            name = re.sub(r"\s+", " ", match.group("name")).strip(" -:|")
+            if len(name) < 3 or code in seen or not re.search(r"[a-z]", name):
+                continue
+            seen.add(code)
+            found.append({"course_code": code, "name": name[:200], "credits": match.group("credits")})
+    return found
+
+
+@app.route("/admin/syllabus/<int:pattern_id>/import-pdf", methods=["POST"])
+def admin_syllabus_import_pdf(pattern_id):
+    user, response = require_syllabus_admin()
+    if response:
+        return response
+    pattern = db.session.get(SyllabusPattern, pattern_id) or abort(404)
+    upload = request.files.get("file")
+    faculty = normalize_faculty(request.form.get("faculty"))
+    class_name = normalize_class(faculty, request.form.get("class_name"))
+    semester = normalize_semester(request.form.get("semester"))
+    if not upload or not upload.filename.lower().endswith(".pdf") or not (faculty and class_name and semester):
+        flash("Choose the official syllabus PDF and the faculty, class and semester it belongs to.", "error")
+        return back_to_pattern(pattern)
+    try:
+        candidates = extract_pdf_subjects(upload.stream)
+    except Exception:  # pypdf raises many error types for damaged files
+        app.logger.exception("Syllabus PDF could not be read.")
+        flash("This PDF could not be read. Import the subjects with the Excel template instead.", "error")
+        return back_to_pattern(pattern, faculty, class_name, semester)
+    if not candidates:
+        flash("No subject rows with course codes and credits were found in this PDF. Use the Excel template.", "warning")
+        return back_to_pattern(pattern, faculty, class_name, semester)
+    stored_dir = os.path.join(SAC_UPLOAD_DIR, "syllabus")
+    os.makedirs(stored_dir, exist_ok=True)
+    stored_name = f"{uuid.uuid4().hex}.pdf"
+    upload.stream.seek(0)
+    upload.save(os.path.join(stored_dir, stored_name))
+    start = SyllabusSubject.query.filter_by(pattern_id=pattern.id).count()
+    for index, candidate in enumerate(candidates, start=1):
+        upsert_syllabus_subject(pattern, {
+            "faculty": faculty, "class_name": class_name, "semester": semester,
+            "category": guess_category(candidate["course_code"]), "name": candidate["name"],
+            "course_code": candidate["course_code"], "credits": candidate["credits"],
+            "subject_type": "Compulsory", "elective_group": None,
+        }, start + index)
+    note = f"{datetime.now().strftime('%d-%m-%Y')}: {class_name} {semester} read from '{secure_filename(upload.filename)}' (stored as {stored_name})."
+    pattern.source_note = ((pattern.source_note or "") + "\n" + note).strip()[:4000]
+    db.session.commit()
+    flash(f"{len(candidates)} subject row(s) read from the PDF as drafts. Check every name, code and credit against the PDF, mark optional subjects, then verify.", "success")
+    return back_to_pattern(pattern, faculty, class_name, semester)
+
+
 @app.route("/admin/subjects", methods=["GET", "POST"])
 @app.route("/teacher/subjects", methods=["GET", "POST"])
 def admin_subjects():
@@ -3788,6 +4598,8 @@ with app.app_context():
         "student_subject": {
             "marks_obtained": "VARCHAR(20) DEFAULT ''",
             "maximum_marks": "VARCHAR(20) DEFAULT ''",
+            "catalog_subject_id": "INTEGER",
+            "subject_type": "VARCHAR(20) DEFAULT ''",
             "grade": "VARCHAR(30) DEFAULT ''",
             "result": "VARCHAR(30) DEFAULT ''",
         },

@@ -90,12 +90,12 @@
             <h3>Subject Information</h3>
             <div class="table-wrap">
                 <table class="admin-table">
-                    <thead><tr><th>Vertical</th><th>Subject</th><th>Course Code</th><th>Credits</th></tr></thead>
+                    <thead><tr><th>Category</th><th>Subject</th><th>Course Code</th><th>Credits</th></tr></thead>
                     <tbody>
                         {% for subject in record.subjects %}
                         <tr>
-                            <td>{{ subject.vertical }} · {{ verticals.get(subject.vertical, '') }}</td>
-                            <td>{{ subject.name }}</td>
+                            <td>{{ verticals.get(subject.vertical) and (subject.vertical ~ ' · ' ~ verticals[subject.vertical]) or (subject.basket_title or subject.vertical or '—') }}</td>
+                            <td>{{ subject.name }}{% if subject.subject_type == 'Optional' %} <small class="muted">(Optional)</small>{% endif %}</td>
                             <td>{{ subject.course_code or '—' }}</td>
                             <td>{{ subject.credits or '—' }}</td>
                         </tr>

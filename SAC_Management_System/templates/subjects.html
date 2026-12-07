@@ -8,6 +8,12 @@
             <p>Enter subjects from your approved semester basket (V1–V6).</p>
         </div>
     </div>
+    {% if syllabus_pending %}
+    <div class="pending-syllabus" role="note">
+        <strong>Pending Syllabus Verification</strong>
+        <span>The official SPPU subject list for {{ student.class_name or 'your class' }} {{ record.semester }} has not been verified by the college yet. Enter your subjects exactly as given by the college office. Once the syllabus is published, subjects will appear here automatically.</span>
+    </div>
+    {% endif %}
     <form method="post">
         <div class="table-wrap">
             <table class="subject-table">

@@ -86,18 +86,17 @@
         <div class="table-wrap">
             <table>
                 <thead>
-                    <tr><th>Vertical</th><th>Name</th><th>Course Code</th><th>Credits</th></tr>
+                    <tr><th>Course Code</th><th>Subject Name</th><th>Credits</th></tr>
                 </thead>
                 <tbody>
                     {% for subject in record.subjects %}
                     <tr>
-                        <td>{{ subject.vertical }} · {{ verticals.get(subject.vertical, '') }}</td>
-                        <td>{{ subject.name }}</td>
-                        <td>{{ subject.course_code }}</td>
-                        <td>{{ subject.credits }}</td>
+                        <td>{{ subject.course_code or '—' }}</td>
+                        <td>{{ subject.name }}{% if subject.subject_type == 'Optional' %} <small class="muted">(Optional)</small>{% endif %}</td>
+                        <td>{{ subject.credits or '—' }}</td>
                     </tr>
                     {% else %}
-                    <tr><td colspan="4">Subjects not entered.</td></tr>
+                    <tr><td colspan="3">Subjects not entered.</td></tr>
                     {% endfor %}
                 </tbody>
             </table>

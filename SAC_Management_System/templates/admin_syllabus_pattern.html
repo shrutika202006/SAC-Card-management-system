@@ -1,0 +1,204 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}{{ pattern.name }} | SPPU Syllabus{% endblock %}
+{% block content %}
+<div class="admin-layout">
+    {% include "admin_sidebar.html" %}
+    <div class="admin-main">
+        <header class="ws-head">
+            <div>
+                <p class="ws-crumb"><a href="{{ url_for('admin_syllabus') }}">SPPU Syllabus</a> <span aria-hidden="true">/</span> {{ pattern.name }}</p>
+                <h2>{{ pattern.name }}
+                    <span class="badge {{ 'status-approved' if pattern.status == 'Published' else 'status-draft' }} title-badge">{{ pattern.status }}</span>
+                </h2>
+                <p class="ws-sub">Applies to students admitted from {{ pattern.effective_from }}-{{ (pattern.effective_from + 1) % 100 }} onward</p>
+            </div>
+            <form method="post" action="{{ url_for('admin_syllabus_status', pattern_id=pattern.id) }}" class="ws-actions">
+                {% if pattern.status == 'Published' %}
+                <button class="tool-btn tool-lg" name="action" value="unpublish">Unpublish</button>
+                {% else %}
+                <button class="tool-btn tool-lg tool-danger" name="action" value="delete" data-confirm-message="Delete this draft pattern and all its subjects?" onclick="return confirm(this.dataset.confirmMessage)">Delete draft</button>
+                <button class="btn" name="action" value="publish">{{ icon('check', 18) }} Publish pattern</button>
+                {% endif %}
+            </form>
+        </header>
+
+        <section class="card ws-panel">
+            <div class="ws-panel-head">
+                <h3>Coverage</h3>
+                <ul class="coverage-legend">
+                    <li><i class="cov cov-verified"></i>Verified</li>
+                    <li><i class="cov cov-draft"></i>Needs verification</li>
+                    <li><i class="cov cov-empty"></i>Pending (no subjects)</li>
+                </ul>
+            </div>
+            <div class="coverage-grid">
+                {% for row in coverage %}
+                <div class="coverage-row">
+                    <span class="coverage-class">{{ row.class_name }}<small>{{ row.faculty }}</small></span>
+                    {% for cell in row.cells %}
+                    <a class="coverage-cell cov-{{ cell.state }}{% if row.class_name == class_name and cell.semester == semester %} is-selected{% endif %}"
+                        href="{{ url_for('admin_syllabus_pattern', pattern_id=pattern.id, faculty=row.faculty, class_name=row.class_name, semester=cell.semester) }}"
+                        title="{{ row.class_name }} {{ cell.semester }}: {{ cell.verified }}/{{ cell.total }} verified">
+                        {{ cell.semester.split()[-1] }}<small>{{ cell.verified }}/{{ cell.total }}</small>
+                    </a>
+                    {% endfor %}
+                </div>
+                {% endfor %}
+            </div>
+        </section>
+
+        <section class="card admin-card">
+            <div class="section-heading">
+                <div>
+                    <h3>{{ class_name }} · {{ semester }}</h3>
+                    <p class="muted ws-panel-sub">{{ faculty }} · {{ subjects|length }} subject(s){% if unverified %} · <strong class="text-warn">{{ unverified }} unverified</strong>{% endif %}</p>
+                </div>
+                <div class="list-tools">
+                    {% for option in semester_options %}
+                    <a class="tool-btn{% if option == semester %} is-active{% endif %}" href="{{ url_for('admin_syllabus_pattern', pattern_id=pattern.id, faculty=faculty, class_name=class_name, semester=option) }}">{{ option }}</a>
+                    {% endfor %}
+                </div>
+            </div>
+
+            {% if subjects %}
+            <div class="table-wrap">
+                <table class="admin-table compact-table syllabus-table">
+                    <thead><tr><th>Course code</th><th>Subject name</th><th>Category</th><th>Credits</th><th>Type</th><th>Status</th><th></th></tr></thead>
+                    <tbody>
+                    {% for subject in subjects %}
+                    <tr>
+                        <td><code>{{ subject.course_code or '—' }}</code></td>
+                        <td>{{ subject.name }}</td>
+                        <td>{{ subject.category or '—' }}</td>
+                        <td>{{ subject.credits or '—' }}</td>
+                        <td>{% if subject.subject_type == 'Optional' %}<span class="badge status-submitted">Optional · {{ subject.elective_group }}</span>{% else %}Compulsory{% endif %}</td>
+                        <td>{% if subject.is_verified %}<span class="badge status-approved">Verified</span>{% else %}<span class="badge status-draft">Unverified</span>{% endif %}</td>
+                        <td>
+                            <details class="row-edit">
+                                <summary>Edit</summary>
+                                <form method="post" action="{{ url_for('admin_syllabus_subject', pattern_id=pattern.id) }}" class="inline-edit">
+                                    <input type="hidden" name="subject_id" value="{{ subject.id }}">
+                                    <input type="hidden" name="faculty" value="{{ faculty }}">
+                                    <input type="hidden" name="class_name" value="{{ class_name }}">
+                                    <input type="hidden" name="semester" value="{{ semester }}">
+                                    <input name="course_code" value="{{ subject.course_code }}" placeholder="Course code" aria-label="Course code">
+                                    <input name="name" value="{{ subject.name }}" required aria-label="Subject name">
+                                    <select name="category" aria-label="Category">
+                                        <option value="">Category</option>
+                                        {% for category in categories %}<option {{ 'selected' if subject.category == category }}>{{ category }}</option>{% endfor %}
+                                    </select>
+                                    <input name="credits" value="{{ subject.credits }}" inputmode="decimal" placeholder="Credits" aria-label="Credits">
+                                    <select name="subject_type" aria-label="Type">
+                                        {% for kind in subject_types %}<option {{ 'selected' if subject.subject_type == kind }}>{{ kind }}</option>{% endfor %}
+                                    </select>
+                                    <input name="elective_group" value="{{ subject.elective_group or '' }}" placeholder="Elective group" aria-label="Elective group">
+                                    <span class="inline-edit-actions">
+                                        <button class="mini-btn" name="action" value="update">Save</button>
+                                        <button class="mini-btn danger" name="action" value="delete" onclick="return confirm('Remove this subject?')">Remove</button>
+                                    </span>
+                                </form>
+                            </details>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            {% if groups_in_use %}
+            <div class="elective-rules">
+                <h4>Optional subject rules</h4>
+                {% for group_key in groups_in_use %}
+                {% set rule = rules.get(group_key) %}
+                <form method="post" action="{{ url_for('admin_syllabus_group', pattern_id=pattern.id) }}" class="rule-row">
+                    <input type="hidden" name="faculty" value="{{ faculty }}">
+                    <input type="hidden" name="class_name" value="{{ class_name }}">
+                    <input type="hidden" name="semester" value="{{ semester }}">
+                    <input type="hidden" name="group_key" value="{{ group_key }}">
+                    <strong>{{ group_key }}</strong>
+                    <label>Title shown to students <input name="title" value="{{ rule.title if rule and rule.title else group_key }}"></label>
+                    <label>Student must choose exactly
+                        <input name="choose_count" type="number" min="1" max="10" value="{{ rule.choose_count if rule else 1 }}" class="num-input">
+                    </label>
+                    <button class="mini-btn">Save rule</button>
+                </form>
+                {% endfor %}
+                <p class="muted small-note">Example: BCS "Mathematics or Electronics" → choose exactly 1 (shown to students as radio buttons).</p>
+            </div>
+            {% endif %}
+
+            <form method="post" action="{{ url_for('admin_syllabus_verify', pattern_id=pattern.id) }}" class="verify-bar">
+                <input type="hidden" name="faculty" value="{{ faculty }}">
+                <input type="hidden" name="class_name" value="{{ class_name }}">
+                <input type="hidden" name="semester" value="{{ semester }}">
+                {% if unverified %}
+                <span>{{ icon('info', 18) }} Compare every row with the official SPPU PDF, then verify. Students cannot see unverified subjects.</span>
+                <button class="btn" name="action" value="verify">{{ icon('check', 18) }} Verify {{ class_name }} {{ semester }}</button>
+                {% else %}
+                <span class="text-ok">{{ icon('check', 18) }} All subjects in this semester are verified.</span>
+                <button class="tool-btn" name="action" value="unverify">Mark as pending again</button>
+                {% endif %}
+            </form>
+            {% else %}
+            <div class="empty-state">
+                <span class="empty-icon">{{ icon('book', 26) }}</span>
+                <strong>Pending Syllabus Verification</strong>
+                <span>No subjects for {{ class_name }} {{ semester }} yet. Import the official syllabus or add subjects below.</span>
+            </div>
+            {% endif %}
+        </section>
+
+        <div class="syllabus-grid">
+            <section class="card ws-panel">
+                <div class="ws-panel-head"><h3>Add a subject</h3><span class="muted">{{ class_name }} · {{ semester }}</span></div>
+                <form method="post" action="{{ url_for('admin_syllabus_subject', pattern_id=pattern.id) }}" class="stack-form two-col">
+                    <input type="hidden" name="faculty" value="{{ faculty }}">
+                    <input type="hidden" name="class_name" value="{{ class_name }}">
+                    <input type="hidden" name="semester" value="{{ semester }}">
+                    <label>Course code<input name="course_code" placeholder="As printed in SPPU syllabus"></label>
+                    <label>Credits<input name="credits" inputmode="decimal" placeholder="e.g. 2"></label>
+                    <label class="span-2">Subject name<input name="name" required></label>
+                    <label>Category
+                        <select name="category"><option value="">Choose</option>{% for category in categories %}<option>{{ category }}</option>{% endfor %}</select>
+                    </label>
+                    <label>Type
+                        <select name="subject_type" data-type-select>{% for kind in subject_types %}<option>{{ kind }}</option>{% endfor %}</select>
+                    </label>
+                    <label>Elective group<input name="elective_group" placeholder="e.g. BCS Optional"></label>
+                    <label>Choose exactly<input name="choose_count" type="number" min="1" max="10" placeholder="1"></label>
+                    <button class="btn span-2" name="action" value="add">{{ icon('plus', 17) }} Add subject</button>
+                </form>
+            </section>
+
+            <section class="card ws-panel">
+                <div class="ws-panel-head"><h3>Import official syllabus</h3></div>
+                <form method="post" enctype="multipart/form-data" action="{{ url_for('admin_syllabus_import', pattern_id=pattern.id) }}" class="stack-form import-box">
+                    <strong>{{ icon('file', 17) }} Excel / CSV (all classes at once)</strong>
+                    <span class="muted">Columns: {{ import_columns|join(', ') }}. <a href="{{ url_for('syllabus_template') }}">Download template</a></span>
+                    <input type="file" name="file" accept=".xlsx,.csv" required>
+                    <button class="tool-btn">Import file</button>
+                </form>
+                <form method="post" enctype="multipart/form-data" action="{{ url_for('admin_syllabus_import_pdf', pattern_id=pattern.id) }}" class="stack-form import-box">
+                    <input type="hidden" name="faculty" value="{{ faculty }}">
+                    <input type="hidden" name="class_name" value="{{ class_name }}">
+                    <input type="hidden" name="semester" value="{{ semester }}">
+                    <strong>{{ icon('book', 17) }} SPPU syllabus PDF → {{ class_name }} {{ semester }}</strong>
+                    <span class="muted">Reads rows with a course code, subject name and credits as drafts. Always check them against the PDF before verifying.</span>
+                    <input type="file" name="file" accept="application/pdf,.pdf" required>
+                    <button class="tool-btn">Read PDF</button>
+                </form>
+                <form method="post" action="{{ url_for('admin_syllabus_status', pattern_id=pattern.id) }}" class="stack-form">
+                    <label>Official source record
+                        <textarea name="source_note" rows="4" placeholder="SPPU syllabus PDF links, circular numbers and dates">{{ pattern.source_note or '' }}</textarea>
+                    </label>
+                    <label>First admission year
+                        <input name="effective_from" value="{{ pattern.effective_from }}" maxlength="4" class="num-input">
+                    </label>
+                    <button class="tool-btn" name="action" value="details">Save details</button>
+                </form>
+            </section>
+        </div>
+    </div>
+</div>
+{% endblock %}

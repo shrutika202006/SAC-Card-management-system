@@ -1948,5 +1948,131 @@ class PasswordResetAndMobileUploadTests(WorkflowFixture, unittest.TestCase):
         self.assertEqual(too_big.status_code, 302)
 
 
+class SyllabusSubjectSelectionTests(WorkflowFixture, unittest.TestCase):
+    """Admin imports/verifies an SPPU pattern; students pick subjects from it."""
+
+    CSV_ROWS = (
+        "Faculty,Class,Semester,Category,Subject Name,Course Code,Credits,Type,Elective Group,Choose Count\n"
+        "BCS,FYBCS,Semester I,Major,Test Major Paper,TST-101-MJ,2,Compulsory,,\n"
+        "BCS,FYBCS,1,Major Practical,Test Major Practical,TST-102-MJP,2,Compulsory,,\n"
+        "BCS,FYBCS,I,Minor,Test Mathematics,TST-111-MN,2,Optional,BCS Optional,1\n"
+        "BCS,FYBCS,Semester I,Minor,Test Electronics,TST-112-MN,2,Optional,BCS Optional,1\n"
+        "Unknown Faculty,FYBCS,Semester I,Major,Bad Row,X-1,2,Compulsory,,\n"
+    )
+
+    def setUp(self):
+        super().setUp()
+        with sac.app.app_context():
+            admin = sac.User(
+                username="syllabus-admin",
+                password_hash=sac.generate_password_hash("admin-password"),
+                role="admin", assigned_faculty="*", assigned_class_name="*",
+            )
+            sac.db.session.add(admin)
+            student = sac.db.session.get(sac.Student, self.student_profile_id)
+            student.faculty = "BCS / B.Sc. Computer Science"
+            student.class_name = "FYBCS"
+            draft = sac.SACRecord(
+                student_id=student.id, status="Draft",
+                academic_year="2025-26", semester="Semester I",
+                **{key: value for key, value in self.valid_academic_values().items()},
+            )
+            sac.db.session.add(draft)
+            sac.db.session.commit()
+            self.draft_id = draft.id
+        self.admin_client = sac.app.test_client()
+        self.admin_client.post("/admin/login", data={"username": "syllabus-admin", "password": "admin-password"})
+        self.student_client.post("/login", data={"email": "student@example.edu", "password": "student-password"})
+
+    def create_published_pattern(self):
+        created = self.admin_client.post(
+            "/admin/syllabus", data={"name": "Test NEP Pattern", "effective_from": "2024"}
+        )
+        self.assertEqual(created.status_code, 302)
+        with sac.app.app_context():
+            pattern_id = sac.SyllabusPattern.query.one().id
+        imported = self.admin_client.post(
+            f"/admin/syllabus/{pattern_id}/import",
+            data={"file": (io.BytesIO(self.CSV_ROWS.encode()), "syllabus.csv")},
+            content_type="multipart/form-data", follow_redirects=True,
+        )
+        page = imported.get_data(as_text=True)
+        self.assertIn("4 added", page)
+        self.assertIn("Unknown faculty", page)
+        return pattern_id
+
+    def test_unverified_or_unpublished_syllabus_stays_pending(self):
+        pattern_id = self.create_published_pattern()
+        pending = self.student_client.get(f"/sac/{self.draft_id}/subjects").get_data(as_text=True)
+        self.assertIn("Pending Syllabus Verification", pending)
+
+        refused = self.admin_client.post(
+            f"/admin/syllabus/{pattern_id}/status", data={"action": "publish"}, follow_redirects=True
+        )
+        self.assertIn("Verify at least one class", refused.get_data(as_text=True))
+        self.assertEqual(self.teacher_client.get("/admin/syllabus").status_code, 302)
+
+    def test_student_gets_compulsory_subjects_and_must_pick_exactly_one_option(self):
+        pattern_id = self.create_published_pattern()
+        verify = self.admin_client.post(
+            f"/admin/syllabus/{pattern_id}/verify",
+            data={"faculty": "BCS", "class_name": "FYBCS", "semester": "Semester I"},
+            follow_redirects=True,
+        )
+        self.assertIn("4 subject(s) verified", verify.get_data(as_text=True))
+        self.admin_client.post(f"/admin/syllabus/{pattern_id}/status", data={"action": "publish"})
+
+        api = self.student_client.get(
+            "/api/syllabus?faculty=BCS+%2F+B.Sc.+Computer+Science&class_name=FYBCS"
+            "&semester=Semester+I&academic_year=2026-27"
+        ).get_json()
+        self.assertEqual(api["status"], "published")
+        self.assertEqual(len(api["compulsory"]), 2)
+        self.assertEqual(api["groups"][0]["choose"], 1)
+
+        page = self.student_client.get(f"/sac/{self.draft_id}/subjects").get_data(as_text=True)
+        self.assertIn("Test Major Paper", page)
+        self.assertIn('type="radio"', page)
+        with sac.app.app_context():
+            ids = {s.name: s.id for s in sac.SyllabusSubject.query.all()}
+
+        none_chosen = self.student_client.post(f"/sac/{self.draft_id}/subjects", data={})
+        self.assertEqual(none_chosen.status_code, 400)
+        self.assertIn("Select exactly one subject", none_chosen.get_data(as_text=True))
+
+        both = self.student_client.post(
+            f"/sac/{self.draft_id}/subjects",
+            data={"group_BCS Optional": [str(ids["Test Mathematics"]), str(ids["Test Electronics"])]},
+        )
+        self.assertEqual(both.status_code, 400)
+
+        saved = self.student_client.post(
+            f"/sac/{self.draft_id}/subjects",
+            data={"group_BCS Optional": str(ids["Test Electronics"])},
+        )
+        self.assertEqual(saved.status_code, 302)
+        with sac.app.app_context():
+            record = sac.db.session.get(sac.SACRecord, self.draft_id)
+            names = sorted(subject.name for subject in record.subjects)
+            self.assertEqual(names, ["Test Electronics", "Test Major Paper", "Test Major Practical"])
+            optional = [s for s in record.subjects if s.subject_type == "Optional"]
+            self.assertEqual(optional[0].course_code, "TST-112-MN")
+            # The earlier (submitted) semester record is untouched.
+            self.assertEqual(sac.db.session.get(sac.SACRecord, self.record_id).subjects, [])
+
+        pdf = self.student_client.get(f"/download-sample-sac/{self.draft_id}")
+        self.assertEqual(pdf.status_code, 200)
+        self.assertEqual(pdf.mimetype, "application/pdf")
+
+        # A batch admitted before the pattern's first year does not get it.
+        with sac.app.app_context():
+            self.assertIsNone(sac.syllabus_offering(
+                "BCS / B.Sc. Computer Science", "FYBCS", "Semester I", "2023-24"
+            ))
+            self.assertIsNotNone(sac.syllabus_offering(
+                "BCS / B.Sc. Computer Science", "FYBCS", "Semester I", "2025-26"
+            ))
+
+
 if __name__ == "__main__":
     unittest.main()

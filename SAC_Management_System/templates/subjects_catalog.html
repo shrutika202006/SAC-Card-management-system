@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Subjects | SAC Portal{% endblock %}
+{% block content %}
+<section class="form-card subject-picker">
+    <div class="page-heading">
+        <div>
+            <span class="eyebrow">{{ record.academic_year }} · {{ record.semester }}</span>
+            <h2>Subjects Offered</h2>
+            <p>{{ record.student.class_name }} · {{ record.student.faculty }} — as per the official SPPU syllabus ({{ offering.pattern.name }}).</p>
+        </div>
+    </div>
+
+    <form method="post">
+        <h3 class="picker-heading">{{ icon('check', 18) }} Compulsory subjects <small>added automatically</small></h3>
+        <div class="table-wrap">
+            <table class="subject-table readonly-subjects">
+                <thead><tr><th>Course code</th><th>Subject name</th><th>Category</th><th>Credits</th></tr></thead>
+                <tbody>
+                {% for subject in offering.compulsory %}
+                <tr><td><code>{{ subject.course_code or '—' }}</code></td><td>{{ subject.name }}</td><td>{{ subject.category or '—' }}</td><td>{{ subject.credits or '—' }}</td></tr>
+                {% else %}
+                <tr><td colspan="4" class="muted">No compulsory subjects listed for this semester.</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if compulsory_credits %}<p class="muted credit-total">Compulsory credits: <strong>{{ compulsory_credits|round(1)|replace('.0', '') }}</strong></p>{% endif %}
+
+        {% for group in offering.groups %}
+        <fieldset class="elective-group{% if errors.get(group.key) %} has-error{% endif %}">
+            <legend>{{ group.title }}
+                <small>{% if group.choose == 1 %}Choose exactly one{% else %}Choose exactly {{ group.choose }}{% endif %} *</small>
+            </legend>
+            <div class="elective-options">
+                {% for subject in group.subjects %}
+                <label class="elective-option">
+                    <input type="{{ 'radio' if group.choose == 1 else 'checkbox' }}" name="group_{{ group.key }}" value="{{ subject.id }}"
+                        {% if subject.id in selected_ids %}checked{% endif %}
+                        {% if group.choose == 1 %}required{% endif %}
+                        {% if group.choose > 1 %}data-choose-limit="{{ group.choose }}"{% endif %}>
+                    <span class="elective-card">
+                        <strong>{{ subject.name }}</strong>
+                        <span>{{ subject.course_code or 'Code not listed' }}{% if subject.credits %} · {{ subject.credits }} credits{% endif %}{% if subject.category %} · {{ subject.category }}{% endif %}</span>
+                    </span>
+                </label>
+                {% endfor %}
+            </div>
+            {% if errors.get(group.key) %}<small class="field-error" role="alert">{{ errors[group.key] }}</small>{% endif %}
+        </fieldset>
+        {% endfor %}
+
+        <div class="actions">
+            <button class="btn">Save Subjects</button>
+            <a class="btn secondary" href="{{ url_for('sac_preview', sac_id=record.id) }}">Preview SAC →</a>
+        </div>
+        <p class="muted small-note">Subjects for each semester are saved separately. Your earlier semesters are not changed.</p>
+    </form>
+</section>
+{% endblock %}

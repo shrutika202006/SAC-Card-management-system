@@ -1588,3 +1588,105 @@ html.has-scroll-reveal [data-reveal].is-visible { opacity: 1; transform: none; }
 .resend-form { margin-top: 10px; text-align: center; }
 .link-btn { padding: 6px; border: 0; background: none; color: var(--o-navy-soft); font: 600 14px var(--o-sans); text-decoration: underline; cursor: pointer; }
 .link-btn:disabled { color: var(--o-muted); text-decoration: none; cursor: default; }
+
+/* ==========================================================
+   SPPU SYLLABUS (admin) + SUBJECT PICKER (student)
+========================================================== */
+.syllabus-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 16px; margin-top: 18px; align-items: start; }
+.syllabus-howto { margin-bottom: 18px; }
+.howto-steps { margin: 0; padding-left: 20px; display: grid; gap: 8px; color: #3B4556; font-size: 14.5px; }
+.howto-steps strong { color: var(--o-navy); }
+.small-note { margin: 10px 0 0; font-size: 13px; }
+.stack-form { display: grid; gap: 12px; }
+.stack-form.two-col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.stack-form .span-2 { grid-column: 1 / -1; }
+.stack-form label { font-size: 13.5px; }
+.compact-table { min-width: 640px !important; }
+.compact-table td, .compact-table th { padding: 10px 12px; }
+.title-badge { margin-left: 10px; vertical-align: middle; font-family: var(--o-sans); font-size: 12px; }
+.ws-crumb a { color: inherit; }
+.text-warn { color: #A86400; }
+.text-ok { display: inline-flex; align-items: center; gap: 6px; color: #1E8A4C; font-weight: 600; }
+.num-input { width: 90px; }
+.tool-btn.is-active { background: var(--o-navy); border-color: var(--o-navy); color: #fff; }
+code { padding: 2px 6px; border-radius: 4px; background: #EEF2F8; color: var(--o-navy); font-size: 12.5px; }
+
+.coverage-legend { display: flex; flex-wrap: wrap; gap: 14px; margin: 0; padding: 0; list-style: none; font-size: 12.5px; color: var(--o-muted); }
+.coverage-legend li { display: flex; align-items: center; gap: 6px; }
+.cov { width: 12px; height: 12px; border-radius: 3px; }
+.cov-verified, .coverage-cell.cov-verified { background: #E5F5EB; border-color: #BFE5CB; color: #17663A; }
+.cov-draft, .coverage-cell.cov-draft { background: #FFF5E0; border-color: #F5DDA8; color: #8A5300; }
+.cov-empty, .coverage-cell.cov-empty { background: #F3F5F9; border-color: var(--o-line); color: #7A8497; }
+.coverage-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px 18px; }
+.coverage-row { display: flex; align-items: center; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--o-line-soft); }
+.coverage-class { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 600; color: var(--o-navy); }
+.coverage-class small { display: block; overflow: hidden; color: var(--o-muted); font-size: 11.5px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.coverage-cell {
+    display: inline-flex; flex-direction: column; align-items: center; justify-content: center;
+    min-width: 46px; padding: 4px 6px; border: 1px solid; border-radius: 6px;
+    font-size: 12px; font-weight: 700; line-height: 1.2; text-decoration: none;
+}
+.coverage-cell small { font-size: 10.5px; font-weight: 600; opacity: .8; }
+.coverage-cell.is-selected { outline: 2px solid var(--o-navy); outline-offset: 1px; }
+
+.syllabus-table td:nth-child(2) { min-width: 220px; }
+.row-edit summary { color: var(--o-navy-soft); font-weight: 600; cursor: pointer; }
+.inline-edit { display: grid; grid-template-columns: repeat(2, minmax(140px, 1fr)); gap: 6px; min-width: 320px; margin-top: 8px; }
+.inline-edit input, .inline-edit select { padding: 6px 8px; font-size: 12.5px; }
+.inline-edit-actions { display: flex; gap: 6px; grid-column: 1 / -1; }
+.elective-rules { margin-top: 18px; padding: 14px; border: 1px solid #F5DDA8; border-radius: 10px; background: #FFFBF1; }
+.elective-rules h4 { margin: 0 0 10px; color: var(--o-navy); }
+.rule-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; padding: 8px 0; }
+.rule-row label { flex-direction: row; align-items: center; gap: 8px; font-size: 13px; }
+.rule-row input[name="title"] { width: 220px; }
+.verify-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 16px; padding: 14px 16px; border-radius: 10px; background: #F3F6FB; border: 1px solid var(--o-line); }
+.verify-bar > span { display: inline-flex; align-items: center; gap: 8px; color: #3B4556; font-size: 14px; }
+.import-box { margin-bottom: 14px; padding: 14px; border: 1px dashed #B9C4D6; border-radius: 10px; background: #FAFBFC; }
+.import-box strong { display: inline-flex; align-items: center; gap: 6px; color: var(--o-navy); }
+
+/* student subject picker */
+.subject-picker .picker-heading { display: flex; align-items: center; gap: 8px; margin: 6px 0 10px; color: var(--o-navy); font-size: 17px; }
+.picker-heading small { color: var(--o-muted); font-weight: 500; font-size: 13px; }
+.readonly-subjects tbody tr { background: #FBFCFD; }
+.credit-total { margin: 8px 0 0; text-align: right; }
+.elective-group { margin: 22px 0 0; padding: 16px; border: 1px solid var(--o-line); border-radius: 10px; }
+.elective-group.has-error { border-color: #E3A1AB; background: #FFF8F9; }
+.elective-group legend { padding: 0 8px; color: var(--o-navy); font-weight: 700; font-size: 16px; }
+.elective-group legend small { margin-left: 8px; color: var(--o-maroon); font-weight: 600; font-size: 12.5px; }
+.elective-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.elective-option { position: relative; display: block; cursor: pointer; }
+.elective-option input { position: absolute; opacity: 0; pointer-events: none; }
+.elective-card {
+    display: flex; flex-direction: column; gap: 4px; padding: 14px 16px 14px 44px;
+    border: 2px solid var(--o-line); border-radius: 10px; background: #fff;
+    transition: border-color .15s ease, background .15s ease;
+}
+.elective-card::before {
+    content: ""; position: absolute; left: 16px; top: 17px; width: 16px; height: 16px;
+    border: 2px solid #9AA3B2; border-radius: 50%; background: #fff;
+}
+.elective-option input[type="checkbox"] + .elective-card::before { border-radius: 4px; }
+.elective-card strong { color: var(--o-navy); font-size: 15px; }
+.elective-card span { color: var(--o-muted); font-size: 13px; }
+.elective-option input:checked + .elective-card { border-color: var(--o-navy); background: #EEF2F8; }
+.elective-option input:checked + .elective-card::before { border-color: var(--o-navy); background: radial-gradient(circle, var(--o-navy) 45%, #fff 50%); }
+.elective-option input[type="checkbox"]:checked + .elective-card::before { background: var(--o-navy); }
+.elective-option input:focus-visible + .elective-card { outline: 3px solid var(--o-gold); outline-offset: 2px; }
+.pending-syllabus { display: flex; flex-direction: column; gap: 4px; margin: 0 0 18px; padding: 14px 16px; border-left: 4px solid #D08A00; border-radius: 8px; background: #FFF8E8; color: #5B4A1F; font-size: 14px; }
+.pending-syllabus strong { color: #8A5300; }
+
+/* live preview on Create New SAC Card */
+.syllabus-preview { margin-top: 6px; padding: 14px; border: 1px solid var(--o-line); border-radius: 10px; background: #FAFBFC; font-size: 14px; }
+.syllabus-preview h4 { margin: 0 0 8px; color: var(--o-navy); font-size: 14.5px; }
+.syllabus-preview ul { margin: 0; padding-left: 18px; }
+.syllabus-preview li { margin: 3px 0; }
+.syllabus-preview .pending { color: #8A5300; }
+
+@media (max-width: 900px) {
+    .syllabus-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+    .stack-form.two-col { grid-template-columns: minmax(0, 1fr); }
+    .elective-options { grid-template-columns: minmax(0, 1fr); }
+    .coverage-grid { grid-template-columns: minmax(0, 1fr); }
+}

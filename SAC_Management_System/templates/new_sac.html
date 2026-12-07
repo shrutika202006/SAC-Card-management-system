@@ -44,6 +44,7 @@
             </select>
             {% if field_errors.get('semester') %}<small id="semester-error" class="field-error" role="alert">{{ field_errors.semester }}</small>{% endif %}
         </label>
+        <div class="syllabus-preview" data-syllabus-preview data-url="{{ url_for('syllabus_api') }}" aria-live="polite" hidden></div>
         <button class="btn full">Create and Continue</button>
     </form>
 </section>
