@@ -1432,13 +1432,52 @@ def smtp_is_configured():
     return bool(os.getenv("SMTP_HOST") and os.getenv("SMTP_USERNAME") and os.getenv("SMTP_PASSWORD"))
 
 
-def send_email(recipient, subject, body):
-    """Send a plain-text email through the SMTP server configured in the environment."""
+EMAIL_LOGO_CID = "sac-college-logo"
+_email_logo_cache = {}
+
+
+def email_logo_bytes():
+    """Small PNG of the college logo for embedding in emails (cached)."""
+    if "logo" not in _email_logo_cache:
+        path = os.path.join(BASE_DIR, "static", "images", "college_logo.png")
+        try:
+            with PILImage.open(path) as image:
+                image = image.convert("RGBA")
+                image.thumbnail((112, 112), PILImage.LANCZOS)
+                buffer = BytesIO()
+                image.save(buffer, "PNG", optimize=True)
+                _email_logo_cache["logo"] = buffer.getvalue()
+        except OSError:
+            _email_logo_cache["logo"] = None
+    return _email_logo_cache["logo"]
+
+
+def render_email_html(subject, preheader, body_template, **context):
+    body = render_template(body_template, **context)
+    return render_template(
+        "email/_layout.html", subject=subject, preheader=preheader, body=body,
+        trust_name=TRUST_NAME, college_name=COLLEGE, college_address=ADDRESS,
+        year=datetime.now().year, logo_cid=EMAIL_LOGO_CID if email_logo_bytes() else None,
+    )
+
+
+def send_email(recipient, subject, body, html=None):
+    """Send an email (plain text, plus an HTML version with the college logo) via SMTP."""
+    from email.utils import formataddr, make_msgid
     message = EmailMessage()
     message["Subject"] = subject
-    message["From"] = os.getenv("MAIL_FROM") or os.getenv("SMTP_USERNAME")
+    message["From"] = os.getenv("MAIL_FROM") or formataddr(("SAC Portal", os.getenv("SMTP_USERNAME")))
     message["To"] = recipient
+    message["Message-ID"] = make_msgid(domain="sac-portal")
     message.set_content(body)
+    if html:
+        message.add_alternative(html, subtype="html")
+        logo = email_logo_bytes()
+        if logo:
+            message.get_payload()[1].add_related(
+                logo, maintype="image", subtype="png", cid=f"<{EMAIL_LOGO_CID}>",
+                filename="college-logo.png",
+            )
     host = os.getenv("SMTP_HOST")
     port = int(os.getenv("SMTP_PORT", "587"))
     context = ssl.create_default_context()
@@ -1501,7 +1540,14 @@ def issue_password_otp(user):
         f"{COLLEGE}\nSAC Management System"
     )
     if smtp_is_configured():
-        send_email(user.email, "SAC Portal password reset OTP", body)
+        subject = f"{otp} is your SAC Portal password reset OTP"
+        html = render_email_html(
+            subject, f"Use OTP {otp} within 5 minutes to reset your SAC Portal password.",
+            "email/otp_body.html",
+            name=user.student.name if user.student and user.student.name else "Student",
+            email=user.email, otp=otp, minutes=OTP_LIFETIME_SECONDS // 60,
+        )
+        send_email(user.email, subject, body, html=html)
         return "email"
     if IS_PRODUCTION:
         raise RuntimeError("SMTP is not configured.")
@@ -1552,6 +1598,27 @@ def generate_temporary_password():
     alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ"
     letters = "".join(secrets.choice(alphabet) for _ in range(4))
     return f"SAC-{letters}-{secrets.randbelow(9000) + 1000}"
+
+
+def notify_password_changed(user):
+    """Security notice after a password change; failures never block the user."""
+    if not smtp_is_configured() or not user.email:
+        return
+    name = user.student.name if user.student and user.student.name else "Student"
+    when = datetime.now().strftime("%d %B %Y, %I:%M %p")
+    subject = "Your SAC Portal password was changed"
+    text_body = (
+        f"Dear {name},\n\nThe password of your SAC Portal account {user.email} was changed on {when}.\n"
+        "If this was not you, contact your class teacher or the college office immediately.\n\n"
+        f"{COLLEGE}\nSAC Management System"
+    )
+    try:
+        send_email(user.email, subject, text_body, html=render_email_html(
+            subject, "Your SAC Portal password was changed.", "email/password_changed_body.html",
+            name=name, email=user.email, when=when,
+        ))
+    except (OSError, smtplib.SMTPException):
+        app.logger.exception("Could not send the password-changed notice.")
 
 
 @app.route("/forgot-password", methods=["GET", "POST"])
@@ -1688,6 +1755,7 @@ def reset_password():
             otp_record.consumed_at = now
             db.session.commit()
             session.pop(PASSWORD_RESET_SESSION_KEY, None)
+            notify_password_changed(user)
             flash("Your password has been changed. Log in with your new password.", "success")
             return redirect(url_for("login"))
 
