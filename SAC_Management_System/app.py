@@ -130,6 +130,12 @@ APP_ENV = os.getenv("APP_ENV", "development").strip().lower()
 IS_PRODUCTION = APP_ENV == "production"
 # Public demo deployments (e.g. Vercel): seeds sample data and easy logins.
 DEMO_MODE = os.getenv("DEMO_MODE", "").strip().lower() == "true" and not IS_PRODUCTION
+# Create the admin/teacher logins on a hosted site (only when missing; never resets passwords).
+EASY_STAFF_LOGINS = os.getenv("EASY_STAFF_LOGINS", "").strip().lower() == "true" and not IS_PRODUCTION
+# Serverless hosts lose local files, so keep uploaded photos/signatures in the database there.
+FILES_IN_DATABASE = (
+    os.getenv("STORE_UPLOADS_IN_DB", "").strip().lower() == "true" or bool(os.getenv("VERCEL"))
+)
 SECRET_KEY = os.getenv("SECRET_KEY")
 DATABASE_URL = os.getenv("DATABASE_URL")
 
@@ -598,6 +604,14 @@ class Subject(db.Model):
     credits = db.Column(db.String(20), default="")
 
 
+class StoredFile(db.Model):
+    """Uploaded image kept in the database (used on serverless hosting)."""
+    filename = db.Column(db.String(255), primary_key=True)
+    content = db.Column(db.LargeBinary, nullable=False)
+    mimetype = db.Column(db.String(50), nullable=False, default="image/jpeg")
+    created_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+
 class SyllabusPattern(db.Model):
     """One officially published SPPU syllabus version, e.g. "NEP 2024 Pattern"."""
     id = db.Column(db.Integer, primary_key=True)
@@ -866,11 +880,7 @@ def student_photo_filename(student):
         record.student_photo for record in reversed(list(student.sac_records))
     )
     for filename in filenames:
-        if (
-            filename
-            and os.path.basename(filename) == filename
-            and os.path.isfile(os.path.join(SAC_UPLOAD_DIR, filename))
-        ):
+        if stored_file_exists(filename):
             return filename
     return None
 
@@ -1236,8 +1246,60 @@ def validate_image_upload(upload):
     return ".png" if image_format == "PNG" else ".jpg"
 
 
+def safe_upload_name(filename):
+    return bool(filename) and os.path.basename(filename) == filename
+
+
+def stored_file_exists(filename):
+    if not safe_upload_name(filename):
+        return False
+    if FILES_IN_DATABASE:
+        return db.session.query(StoredFile.filename).filter_by(filename=filename).first() is not None
+    return os.path.isfile(os.path.join(SAC_UPLOAD_DIR, filename))
+
+
+def stored_file_source(filename):
+    """A path or BytesIO for reading an uploaded image (PIL/ReportLab accept both)."""
+    if not safe_upload_name(filename):
+        return None
+    if FILES_IN_DATABASE:
+        row = db.session.get(StoredFile, filename)
+        return BytesIO(row.content) if row else None
+    path = os.path.join(SAC_UPLOAD_DIR, filename)
+    return path if os.path.isfile(path) else None
+
+
+def write_stored_file(filename, data, mimetype):
+    if FILES_IN_DATABASE:
+        db.session.add(StoredFile(
+            filename=filename, content=data, mimetype=mimetype,
+            created_at=datetime.now(timezone.utc),
+        ))
+        return
+    with open(os.path.join(SAC_UPLOAD_DIR, filename), "wb") as handle:
+        handle.write(data)
+
+
+def send_stored_file(filename):
+    if FILES_IN_DATABASE:
+        row = db.session.get(StoredFile, filename) if safe_upload_name(filename) else None
+        if not row:
+            abort(404)
+        response = Response(row.content, mimetype=row.mimetype)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    if not safe_upload_name(filename):
+        abort(404)
+    return send_from_directory(directory=SAC_UPLOAD_DIR, path=filename, max_age=0)
+
+
 def remove_sac_image(filename):
     if not filename or os.path.basename(filename) != filename:
+        return
+    if FILES_IN_DATABASE:
+        row = db.session.get(StoredFile, filename)
+        if row:
+            db.session.delete(row)
         return
     path = os.path.join(SAC_UPLOAD_DIR, filename)
     try:
@@ -1263,12 +1325,13 @@ def save_uploaded_image(upload, kind="photo"):
             elif image.mode != "RGB":
                 image = image.convert("RGB")
         filename = f"{uuid.uuid4().hex}{'.png' if keep_png else '.jpg'}"
-        path = os.path.join(SAC_UPLOAD_DIR, filename)
+        buffer = BytesIO()
+        if keep_png:
+            image.save(buffer, "PNG", optimize=True)
+        else:
+            image.save(buffer, "JPEG", quality=88, optimize=True)
         try:
-            if keep_png:
-                image.save(path, "PNG", optimize=True)
-            else:
-                image.save(path, "JPEG", quality=88, optimize=True)
+            write_stored_file(filename, buffer.getvalue(), "image/png" if keep_png else "image/jpeg")
         except OSError:
             remove_sac_image(filename)
             raise
@@ -2085,9 +2148,7 @@ def profile_photo():
     filename = student_photo_filename(user.student)
     if not filename:
         abort(404)
-    return send_from_directory(
-        SAC_UPLOAD_DIR, filename, max_age=0
-    )
+    return send_stored_file(filename)
 
 
 # --------------------------------------------------
@@ -2382,7 +2443,7 @@ def sac_image(sac_id, image_type):
     if not filename:
         abort(404)
 
-    return send_from_directory(SAC_UPLOAD_DIR, filename, max_age=0)
+    return send_stored_file(filename)
 
 
 # --------------------------------------------------
@@ -2738,10 +2799,12 @@ def download_sac(sac_id):
     photo_filename = student_photo_filename(student) or record.student_photo
     photo = None
     if photo_filename:
-        photo_path = os.path.join(SAC_UPLOAD_DIR, photo_filename)
-        if os.path.isfile(photo_path):
+        photo_path = stored_file_source(photo_filename)
+        if photo_path is not None:
             with PILImage.open(photo_path) as pil_image:
                 width, height = pil_image.size
+            if hasattr(photo_path, "seek"):
+                photo_path.seek(0)
             target_w, target_h = 82, 104
             scale = min(target_w / width, target_h / height)
             photo = RLImage(photo_path, width=width * scale, height=height * scale)
@@ -2898,10 +2961,12 @@ def download_sac(sac_id):
 
     signature = None
     if record.student_signature:
-        signature_path = os.path.join(SAC_UPLOAD_DIR, record.student_signature)
-        if os.path.isfile(signature_path):
+        signature_path = stored_file_source(record.student_signature)
+        if signature_path is not None:
             with PILImage.open(signature_path) as pil_image:
                 width, height = pil_image.size
+            if hasattr(signature_path, "seek"):
+                signature_path.seek(0)
             scale = min(120 / width, 42 / height)
             signature = RLImage(signature_path, width=width * scale, height=height * scale)
     approval_text = STATUS_LABELS.get(record.status, record.status)
@@ -3898,7 +3963,7 @@ def admin_student_photo(student_id):
         abort(404)
     if not staff_can_access_student(user, student):
         abort(404)
-    return send_from_directory(SAC_UPLOAD_DIR, student.photo_filename, max_age=0)
+    return send_stored_file(student.photo_filename)
 
 
 @app.route("/admin/applications/<int:sac_id>")
@@ -4984,7 +5049,7 @@ with app.app_context():
     ensure_sac_record_identity_index()
 
 
-def ensure_local_admin():
+def ensure_local_admin(reset_passwords=True):
     """Local development convenience: easy all-classes admin and teacher logins.
 
     Runs only from `python app.py` outside production, never under gunicorn.
@@ -4998,7 +5063,9 @@ def ensure_local_admin():
             if not account:
                 account = User(username=username, role=role)
                 db.session.add(account)
-            account.password_hash = generate_password_hash(password)
+                account.password_hash = generate_password_hash(password)
+            elif reset_passwords:
+                account.password_hash = generate_password_hash(password)
             account.assigned_faculty = ALL_CLASSES
             account.assigned_class_name = ALL_CLASSES
             account.assigned_academic_year = None
@@ -5075,6 +5142,14 @@ def seed_demo_data():
 if DEMO_MODE:
     ensure_local_admin()
     seed_demo_data()
+elif EASY_STAFF_LOGINS:
+    # Hosted site with a real database: create missing logins once, keep changed passwords.
+    with app.app_context():
+        try:
+            ensure_local_admin(reset_passwords=False)
+            load_bundled_syllabus(verify=False, publish=False)
+        except (IntegrityError, SQLAlchemyError):
+            db.session.rollback()
 
 
 if __name__ == "__main__":

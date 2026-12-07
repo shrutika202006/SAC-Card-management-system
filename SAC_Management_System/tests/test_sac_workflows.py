@@ -1929,10 +1929,11 @@ class PasswordResetAndMobileUploadTests(WorkflowFixture, unittest.TestCase):
         self.assertEqual(response.status_code, 302)
         with sac.app.app_context():
             profile = sac.db.session.get(sac.Student, self.student_profile_id)
-            stored = Path(sac.SAC_UPLOAD_DIR) / profile.photo_filename
-        with Image.open(stored) as saved:
+            source = sac.stored_file_source(profile.photo_filename)
+            data = source.getvalue() if hasattr(source, "getvalue") else Path(source).read_bytes()
+        with Image.open(io.BytesIO(data)) as saved:
             self.assertEqual(saved.size, (900, 1200))  # rotated upright, longest side 1200
-        self.assertLess(stored.stat().st_size, 1024 * 1024)
+        self.assertLess(len(data), 1024 * 1024)
 
         heic = self.student_client.post(
             "/profile",
