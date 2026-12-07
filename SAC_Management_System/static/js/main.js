@@ -560,22 +560,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         };
 
-        input.addEventListener("change", () => {
-            const file = input.files[0];
-            if (!file) {
-                renderSavedOrPlaceholder();
-                return;
-            }
-
-            const extension = file.name.split(".").pop().toLowerCase();
-            if (!["jpg", "jpeg", "png"].includes(extension) || file.size > 5 * 1024 * 1024) {
-                input.setCustomValidity("Choose a JPG or PNG image no larger than 5 MB.");
-                input.reportValidity();
-                input.value = "";
-                input.setCustomValidity("");
-                return;
-            }
-
+        const showPreview = file => {
             clearObjectUrl();
             objectUrl = URL.createObjectURL(file);
             if (removeCheckbox) {
@@ -585,6 +570,92 @@ document.addEventListener("DOMContentLoaded", () => {
             image.src = objectUrl;
             image.alt = input.name === "student_photo" ? "Student photo preview" : "Student signature preview";
             preview.replaceChildren(image);
+        };
+
+        const rejectFile = message => {
+            input.value = "";
+            input.setCustomValidity(message);
+            input.reportValidity();
+            input.setCustomValidity("");
+            const note = document.createElement("span");
+            note.className = "upload-placeholder upload-error";
+            note.textContent = message;
+            preview.replaceChildren(note);
+        };
+
+        // Phone cameras produce large, rotated photos (sometimes without a file
+        // extension). Re-encode them in the browser to an upright JPEG of a
+        // sensible size before the form is submitted.
+        const shrinkImage = async file => {
+            const maxSide = input.name === "student_signature" ? 1000 : 1400;
+            let bitmap;
+            try {
+                bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+            } catch (error) {
+                bitmap = await new Promise((resolve, reject) => {
+                    const url = URL.createObjectURL(file);
+                    const img = new Image();
+                    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+                    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("decode")); };
+                    img.src = url;
+                });
+            }
+            const width = bitmap.width || bitmap.naturalWidth;
+            const height = bitmap.height || bitmap.naturalHeight;
+            const scale = Math.min(1, maxSide / Math.max(width, height));
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.round(width * scale);
+            canvas.height = Math.round(height * scale);
+            const context = canvas.getContext("2d");
+            context.fillStyle = "#ffffff";
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+            const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.88));
+            if (!blob) {
+                throw new Error("encode");
+            }
+            const baseName = (file.name || "photo").replace(/\.[^.]+$/, "") || "photo";
+            return new File([blob], `${baseName}.jpg`, { type: "image/jpeg", lastModified: Date.now() });
+        };
+
+        input.addEventListener("change", async () => {
+            const file = input.files[0];
+            if (!file) {
+                renderSavedOrPlaceholder();
+                return;
+            }
+            const name = (file.name || "").toLowerCase();
+            const isHeic = /heic|heif/.test(file.type) || /\.(heic|heif)$/.test(name);
+            if (file.type && !file.type.startsWith("image/") && !isHeic) {
+                rejectFile("Choose a photo (JPG, PNG or WEBP).");
+                return;
+            }
+            if (file.size > 15 * 1024 * 1024) {
+                rejectFile("This photo is larger than 15 MB. Choose a smaller photo.");
+                return;
+            }
+
+            const placeholder = document.createElement("span");
+            placeholder.className = "upload-placeholder";
+            placeholder.textContent = "Preparing photo…";
+            preview.replaceChildren(placeholder);
+
+            let prepared = file;
+            try {
+                prepared = await shrinkImage(file);
+                if (typeof DataTransfer !== "undefined") {
+                    const transfer = new DataTransfer();
+                    transfer.items.add(prepared);
+                    input.files = transfer.files;
+                }
+            } catch (error) {
+                if (isHeic) {
+                    rejectFile("This phone saved the photo in HEIC format, which cannot be uploaded. Choose a JPG photo, or change the camera format to “Most Compatible”.");
+                    return;
+                }
+                prepared = file; // Let the server validate the original file.
+            }
+            showPreview(prepared);
         });
 
         if (removeCheckbox) {
@@ -752,5 +823,24 @@ document.addEventListener("DOMContentLoaded", () => {
             });
         });
         syncBulkState();
+    }
+
+    const resendButton = document.querySelector("[data-resend-wait]");
+    if (resendButton) {
+        let wait = Number(resendButton.dataset.resendWait) || 0;
+        const tick = () => {
+            if (wait <= 0) {
+                resendButton.disabled = false;
+                resendButton.textContent = "Resend OTP";
+                return;
+            }
+            const counter = resendButton.querySelector("[data-resend-count]");
+            if (counter) {
+                counter.textContent = String(wait);
+            }
+            wait -= 1;
+            window.setTimeout(tick, 1000);
+        };
+        tick();
     }
 });

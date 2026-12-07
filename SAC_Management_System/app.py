@@ -1,5 +1,8 @@
 import math
 import os
+import smtplib
+import ssl
+from email.message import EmailMessage
 import re
 import secrets
 import uuid
@@ -31,7 +34,13 @@ from reportlab.lib.enums import TA_CENTER
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image as RLImage, LongTable
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-from PIL import Image as PILImage
+from PIL import Image as PILImage, ImageOps, UnidentifiedImageError
+try:  # Optional: decode iPhone HEIC/HEIF photos when pillow-heif is installed.
+    from pillow_heif import register_heif_opener
+    register_heif_opener()
+    HEIF_SUPPORTED = True
+except ImportError:
+    HEIF_SUPPORTED = False
 from reportlab.lib.pagesizes import landscape
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -150,7 +159,7 @@ os.makedirs(SAC_UPLOAD_DIR, exist_ok=True)
 app = Flask(__name__)
 
 app.config["SECRET_KEY"] = SECRET_KEY or secrets.token_urlsafe(48)
-app.config["MAX_CONTENT_LENGTH"] = 11 * 1024 * 1024
+app.config["MAX_CONTENT_LENGTH"] = 40 * 1024 * 1024
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["SESSION_COOKIE_SECURE"] = IS_PRODUCTION
@@ -243,7 +252,8 @@ FACULTY_CLASSES = {
     "B.Voc.": ("FYBVoc", "SYBVoc", "TYBVoc"),
 }
 
-MAX_IMAGE_SIZE = 5 * 1024 * 1024
+MAX_IMAGE_SIZE = 15 * 1024 * 1024
+STORED_IMAGE_MAX_SIDE = {"photo": 1200, "signature": 1000}
 IMAGE_COLUMNS = {
     "signature": "student_signature",
 }
@@ -583,6 +593,20 @@ class Subject(db.Model):
     basket_title = db.Column(db.String(150), default="")
     course_code = db.Column(db.String(60), default="")
     credits = db.Column(db.String(20), default="")
+
+
+class PasswordResetOTP(db.Model):
+    """One-time password for a student's forgotten-password reset."""
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
+    otp_hash = db.Column(db.String(255), nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    expires_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    attempts = db.Column(db.Integer, nullable=False, default=0)
+    verified_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    consumed_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+    user = db.relationship("User")
 
 
 class StudentSubject(db.Model):
@@ -942,27 +966,45 @@ class ImageValidationError(ValueError):
     pass
 
 
-def validate_image_upload(upload):
-    extension = os.path.splitext(upload.filename)[1].lower()
-    if extension not in {".jpg", ".jpeg", ".png"}:
-        raise ImageValidationError("Upload a JPG or PNG image.")
+HEIF_BRANDS = (b"heic", b"heix", b"hevc", b"hevx", b"mif1", b"msf1", b"heis", b"avif")
+ACCEPTED_IMAGE_FORMATS = {"JPEG", "PNG", "WEBP", "MPO", "HEIF", "HEIC"}
 
+
+def validate_image_upload(upload):
+    """Check an uploaded photo by its contents, not its filename.
+
+    Mobile browsers often send large camera photos, files without an
+    extension, WEBP images or iPhone HEIC photos, so the extension is ignored.
+    """
     upload.stream.seek(0, os.SEEK_END)
     file_size = upload.stream.tell()
     upload.stream.seek(0)
-    if file_size == 0 or file_size > MAX_IMAGE_SIZE:
-        raise ImageValidationError("Each image must be no larger than 5 MB.")
+    if file_size == 0:
+        raise ImageValidationError("The selected image is empty. Choose the photo again.")
+    if file_size > MAX_IMAGE_SIZE:
+        raise ImageValidationError(
+            "This image is larger than 15 MB. Choose a smaller photo or take it at a lower camera resolution."
+        )
 
-    header = upload.stream.read(8)
+    header = upload.stream.read(16)
     upload.stream.seek(0)
-    is_png = header == b"\x89PNG\r\n\x1a\n"
-    is_jpeg = header.startswith(b"\xff\xd8\xff")
-    if (extension == ".png" and not is_png) or (
-        extension in {".jpg", ".jpeg"} and not is_jpeg
-    ):
-        raise ImageValidationError("The file contents do not match a JPG or PNG image.")
-
-    return ".png" if is_png else ".jpg"
+    is_heif = header[4:8] == b"ftyp" and header[8:12] in HEIF_BRANDS
+    if is_heif and not HEIF_SUPPORTED:
+        raise ImageValidationError(
+            "iPhone HEIC photos are not supported. Choose a JPG photo, or set iPhone Camera "
+            "Settings → Formats → Most Compatible, then take the photo again."
+        )
+    try:
+        with PILImage.open(upload.stream) as image:
+            image_format = (image.format or "").upper()
+            image.verify()
+    except (UnidentifiedImageError, OSError, SyntaxError, ValueError):
+        raise ImageValidationError("This file is not a valid photo. Upload a JPG, PNG or WEBP image.")
+    finally:
+        upload.stream.seek(0)
+    if image_format not in ACCEPTED_IMAGE_FORMATS:
+        raise ImageValidationError("Upload a JPG, PNG or WEBP image.")
+    return ".png" if image_format == "PNG" else ".jpg"
 
 
 def remove_sac_image(filename):
@@ -975,16 +1017,40 @@ def remove_sac_image(filename):
         pass
 
 
-def save_uploaded_image(upload):
+def save_uploaded_image(upload, kind="photo"):
+    """Validate, auto-rotate (EXIF), downscale and store an uploaded image."""
     extension = validate_image_upload(upload)
-    filename = f"{uuid.uuid4().hex}{extension}"
-    path = os.path.join(SAC_UPLOAD_DIR, filename)
-    try:
-        upload.save(path)
-    except OSError:
-        remove_sac_image(filename)
-        raise
+    max_side = STORED_IMAGE_MAX_SIDE.get(kind, 1200)
+    with PILImage.open(upload.stream) as source:
+        image = ImageOps.exif_transpose(source)
+        image.thumbnail((max_side, max_side), PILImage.LANCZOS)
+        keep_png = extension == ".png" and image.mode in {"RGBA", "LA", "P"}
+        if not keep_png:
+            if image.mode in {"RGBA", "LA", "P"}:
+                image = image.convert("RGBA")
+                background = PILImage.new("RGB", image.size, "white")
+                background.paste(image, mask=image.getchannel("A"))
+                image = background
+            elif image.mode != "RGB":
+                image = image.convert("RGB")
+        filename = f"{uuid.uuid4().hex}{'.png' if keep_png else '.jpg'}"
+        path = os.path.join(SAC_UPLOAD_DIR, filename)
+        try:
+            if keep_png:
+                image.save(path, "PNG", optimize=True)
+            else:
+                image.save(path, "JPEG", quality=88, optimize=True)
+        except OSError:
+            remove_sac_image(filename)
+            raise
+    upload.stream.seek(0)
     return filename
+
+
+@app.errorhandler(413)
+def upload_too_large(_error):
+    flash("The uploaded file is too large. Choose a photo smaller than 15 MB.", "error")
+    return redirect(request.referrer or url_for("home"))
 
 
 def login_required():
@@ -1121,6 +1187,242 @@ def login():
         flash("Invalid email or password.", "error")
 
     return render_template("login.html", teacher_mode=False)
+
+
+# --------------------------------------------------
+# Forgot password with email OTP (students)
+# --------------------------------------------------
+
+OTP_LIFETIME_SECONDS = 5 * 60
+OTP_RESEND_COOLDOWN_SECONDS = 60
+OTP_MAX_ATTEMPTS = 5
+PASSWORD_RESET_SESSION_KEY = "password_reset"
+
+
+def smtp_is_configured():
+    return bool(os.getenv("SMTP_HOST") and os.getenv("SMTP_USERNAME") and os.getenv("SMTP_PASSWORD"))
+
+
+def send_email(recipient, subject, body):
+    """Send a plain-text email through the SMTP server configured in the environment."""
+    message = EmailMessage()
+    message["Subject"] = subject
+    message["From"] = os.getenv("MAIL_FROM") or os.getenv("SMTP_USERNAME")
+    message["To"] = recipient
+    message.set_content(body)
+    host = os.getenv("SMTP_HOST")
+    port = int(os.getenv("SMTP_PORT", "587"))
+    context = ssl.create_default_context()
+    if port == 465:
+        with smtplib.SMTP_SSL(host, port, context=context, timeout=20) as server:
+            server.login(os.getenv("SMTP_USERNAME"), os.getenv("SMTP_PASSWORD"))
+            server.send_message(message)
+    else:
+        with smtplib.SMTP(host, port, timeout=20) as server:
+            server.starttls(context=context)
+            server.login(os.getenv("SMTP_USERNAME"), os.getenv("SMTP_PASSWORD"))
+            server.send_message(message)
+
+
+def as_utc(value):
+    if value is None:
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def password_strength_error(password):
+    if len(password) < 8:
+        return "Password must contain at least 8 characters."
+    if not re.search(r"[A-Za-z]", password) or not re.search(r"\d", password):
+        return "Password must contain at least one letter and one number."
+    return None
+
+
+def find_student_by_email(email):
+    if not email:
+        return None
+    user = User.query.filter(db.func.lower(User.email) == email.lower()).first()
+    if not user or user.role != "student" or not user.is_active:
+        return None
+    if user.student and user.student.is_deleted:
+        return None
+    return user
+
+
+def issue_password_otp(user):
+    """Create a fresh OTP for the user, invalidating older ones, and deliver it."""
+    now = datetime.now(timezone.utc)
+    PasswordResetOTP.query.filter(
+        PasswordResetOTP.user_id == user.id,
+        PasswordResetOTP.consumed_at.is_(None),
+    ).update({"consumed_at": now}, synchronize_session=False)
+    otp = f"{secrets.randbelow(1_000_000):06d}"
+    db.session.add(PasswordResetOTP(
+        user_id=user.id,
+        otp_hash=generate_password_hash(otp),
+        created_at=now,
+        expires_at=now + timedelta(seconds=OTP_LIFETIME_SECONDS),
+    ))
+    db.session.commit()
+    body = (
+        f"Dear {user.student.name if user.student and user.student.name else 'Student'},\n\n"
+        f"Your OTP to reset the SAC Management System password is: {otp}\n\n"
+        "This OTP is valid for 5 minutes. Do not share it with anyone.\n"
+        "If you did not request a password reset, you can ignore this email.\n\n"
+        f"{COLLEGE}\nSAC Management System"
+    )
+    if smtp_is_configured():
+        send_email(user.email, "SAC Portal password reset OTP", body)
+        return "email"
+    if IS_PRODUCTION:
+        raise RuntimeError("SMTP is not configured.")
+    # Development without SMTP: print to the server console only.
+    app.logger.warning("Password reset OTP for %s: %s (SMTP not configured)", user.email, otp)
+    print(f"[DEV] Password reset OTP for {user.email}: {otp}")
+    return "console"
+
+
+def latest_active_otp(user_id):
+    return PasswordResetOTP.query.filter(
+        PasswordResetOTP.user_id == user_id,
+        PasswordResetOTP.consumed_at.is_(None),
+    ).order_by(PasswordResetOTP.created_at.desc()).first()
+
+
+def reset_session_user():
+    state = session.get(PASSWORD_RESET_SESSION_KEY) or {}
+    user = db.session.get(User, state.get("user_id")) if state.get("user_id") else None
+    return state, user
+
+
+@app.route("/forgot-password", methods=["GET", "POST"])
+def forgot_password():
+    if request.method == "POST":
+        email = request.form.get("email", "").strip()[:254]
+        if not EMAIL_PATTERN.match(email):
+            flash("Enter a valid email address.", "error")
+            return render_template("forgot_password.html", step="email", email=email)
+        user = find_student_by_email(email)
+        if user:
+            try:
+                delivery = issue_password_otp(user)
+            except (OSError, smtplib.SMTPException, RuntimeError):
+                app.logger.exception("Could not send password reset OTP.")
+                flash("The OTP email could not be sent right now. Please try again later or contact the college office.", "error")
+                return render_template("forgot_password.html", step="email", email=email)
+            if delivery == "console":
+                flash("Email is not configured on this server. The OTP has been printed in the server console (development only).", "warning")
+            session[PASSWORD_RESET_SESSION_KEY] = {"user_id": user.id, "email": user.email}
+        else:
+            # Same response whether or not the email exists, so accounts cannot be discovered.
+            session[PASSWORD_RESET_SESSION_KEY] = {"user_id": None, "email": email}
+        flash("If this email is registered, a 6-digit OTP has been sent to it. The OTP is valid for 5 minutes.", "info")
+        return redirect(url_for("verify_password_otp"))
+    return render_template("forgot_password.html", step="email", email="")
+
+
+@app.route("/forgot-password/verify", methods=["GET", "POST"])
+def verify_password_otp():
+    state, user = reset_session_user()
+    if not state:
+        return redirect(url_for("forgot_password"))
+    otp_record = latest_active_otp(user.id) if user else None
+    now = datetime.now(timezone.utc)
+    resend_wait = 0
+    if otp_record:
+        resend_wait = max(0, OTP_RESEND_COOLDOWN_SECONDS - int((now - as_utc(otp_record.created_at)).total_seconds()))
+
+    if request.method == "POST":
+        if request.form.get("action") == "resend":
+            if user and resend_wait > 0:
+                flash(f"Please wait {resend_wait} seconds before requesting a new OTP.", "warning")
+            elif user:
+                try:
+                    delivery = issue_password_otp(user)
+                except (OSError, smtplib.SMTPException, RuntimeError):
+                    app.logger.exception("Could not resend password reset OTP.")
+                    flash("The OTP email could not be sent right now. Please try again later.", "error")
+                    return redirect(url_for("verify_password_otp"))
+                if delivery == "console":
+                    flash("Email is not configured. The new OTP is printed in the server console (development only).", "warning")
+                flash("A new OTP has been sent. Earlier OTPs no longer work.", "success")
+            else:
+                flash("If this email is registered, a new OTP has been sent.", "info")
+            return redirect(url_for("verify_password_otp"))
+
+        entered = re.sub(r"\s", "", request.form.get("otp", ""))
+        if not re.fullmatch(r"\d{6}", entered):
+            flash("Enter the 6-digit OTP sent to your email.", "error")
+        elif not otp_record or now > as_utc(otp_record.expires_at):
+            flash("This OTP has expired. Request a new OTP.", "error")
+        elif otp_record.attempts >= OTP_MAX_ATTEMPTS:
+            otp_record.consumed_at = now
+            db.session.commit()
+            flash("Too many incorrect attempts. Request a new OTP.", "error")
+        elif not check_password_hash(otp_record.otp_hash, entered):
+            otp_record.attempts += 1
+            remaining = OTP_MAX_ATTEMPTS - otp_record.attempts
+            if remaining <= 0:
+                otp_record.consumed_at = now
+                flash("Too many incorrect attempts. Request a new OTP.", "error")
+            else:
+                flash(f"Incorrect OTP. {remaining} attempt(s) left.", "error")
+            db.session.commit()
+        else:
+            otp_record.verified_at = now
+            db.session.commit()
+            reset_token = secrets.token_urlsafe(24)
+            session[PASSWORD_RESET_SESSION_KEY] = {
+                **state,
+                "otp_id": otp_record.id,
+                "token": reset_token,
+            }
+            return redirect(url_for("reset_password"))
+
+    return render_template(
+        "forgot_password.html",
+        step="otp",
+        email=state.get("email", ""),
+        resend_wait=resend_wait,
+    )
+
+
+@app.route("/forgot-password/reset", methods=["GET", "POST"])
+def reset_password():
+    state, user = reset_session_user()
+    otp_record = db.session.get(PasswordResetOTP, state.get("otp_id")) if state.get("otp_id") else None
+    now = datetime.now(timezone.utc)
+    if (
+        not user
+        or not otp_record
+        or otp_record.user_id != user.id
+        or not otp_record.verified_at
+        or otp_record.consumed_at
+        or now > as_utc(otp_record.expires_at) + timedelta(minutes=10)
+    ):
+        flash("Your password reset session has expired. Start again.", "error")
+        session.pop(PASSWORD_RESET_SESSION_KEY, None)
+        return redirect(url_for("forgot_password"))
+
+    if request.method == "POST":
+        password = request.form.get("password", "")
+        confirm = request.form.get("confirm_password", "")
+        error = password_strength_error(password)
+        if error:
+            flash(error, "error")
+        elif password != confirm:
+            flash("The passwords do not match.", "error")
+        elif check_password_hash(user.password_hash, password):
+            flash("Choose a password different from your previous password.", "error")
+        else:
+            user.password_hash = generate_password_hash(password)
+            otp_record.consumed_at = now
+            db.session.commit()
+            session.pop(PASSWORD_RESET_SESSION_KEY, None)
+            flash("Your password has been changed. Log in with your new password.", "success")
+            return redirect(url_for("login"))
+
+    return render_template("forgot_password.html", step="reset", email=user.email)
 
 
 @app.route("/teacher/login", methods=["GET", "POST"])
@@ -1598,7 +1900,7 @@ def edit_sac(sac_id):
                     old_filename = getattr(record, field)
                     if old_filename:
                         old_images.append(old_filename)
-                    filename = save_uploaded_image(upload)
+                    filename = save_uploaded_image(upload, kind=image_type)
                     new_images.append(filename)
                     setattr(record, field, filename)
         except OSError:

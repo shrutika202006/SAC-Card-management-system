@@ -1567,3 +1567,24 @@ html.has-scroll-reveal [data-reveal].is-visible { opacity: 1; transform: none; }
 }
 .o-hero .slider-dot { flex: 0 0 auto; margin: 0; min-width: 0; min-height: 0; box-shadow: none; transform: none; }
 .demo-strip { padding: 7px 16px; background: #8E1B2E; color: #fff; font-size: 12.5px; font-weight: 500; text-align: center; line-height: 1.5; }
+
+/* ---------- auth: forgot password ---------- */
+.forgot-link { margin: -4px 0 0; text-align: right; font-size: 14px; }
+.forgot-link a { color: var(--o-maroon); font-weight: 600; }
+.auth-steps { display: flex; gap: 6px; margin: 0 0 22px; padding: 0; list-style: none; counter-reset: step; }
+.auth-steps li {
+    flex: 1;
+    padding-top: 8px;
+    border-top: 3px solid var(--o-line);
+    color: var(--o-muted);
+    font-size: 12.5px;
+    font-weight: 600;
+    counter-increment: step;
+}
+.auth-steps li::before { content: counter(step) ". "; }
+.auth-steps li.is-current { border-color: var(--o-navy); color: var(--o-navy); }
+.auth-steps li.is-done { border-color: #1E8A4C; color: #1E8A4C; }
+.otp-input { font-size: 24px; letter-spacing: .5em; text-align: center; font-variant-numeric: tabular-nums; }
+.resend-form { margin-top: 10px; text-align: center; }
+.link-btn { padding: 6px; border: 0; background: none; color: var(--o-navy-soft); font: 600 14px var(--o-sans); text-decoration: underline; cursor: pointer; }
+.link-btn:disabled { color: var(--o-muted); text-decoration: none; cursor: default; }

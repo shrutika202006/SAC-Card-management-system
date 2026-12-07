@@ -28,7 +28,7 @@ def tearDownModule():
     shutil.rmtree(TEST_ROOT, ignore_errors=True)
 
 
-class SACWorkflowTests(unittest.TestCase):
+class WorkflowFixture:
     def valid_profile_values(self):
         return {
             "name": "Test Student",
@@ -96,6 +96,8 @@ class SACWorkflowTests(unittest.TestCase):
         with sac.app.app_context():
             sac.db.session.remove()
 
+
+class SACWorkflowTests(WorkflowFixture, unittest.TestCase):
     def test_admin_creates_and_filters_independent_semester_cards(self):
         with sac.app.app_context():
             admin = sac.User(
@@ -1357,7 +1359,7 @@ class SACWorkflowTests(unittest.TestCase):
             content_type="multipart/form-data",
         )
         self.assertEqual(invalid.status_code, 200)
-        self.assertIn(b"do not match", invalid.data)
+        self.assertIn(b"not a valid photo", invalid.data)
 
         large_image = FileStorage(
             stream=io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"x" * sac.MAX_IMAGE_SIZE),
@@ -1795,6 +1797,155 @@ class SACWorkflowTests(unittest.TestCase):
             'class="active" aria-current="page" data-section-link="home-top">Home',
             response,
         )
+
+
+class PasswordResetAndMobileUploadTests(WorkflowFixture, unittest.TestCase):
+    """Forgot-password OTP flow and phone-camera photo uploads."""
+
+    def request_otp(self, email="student@example.edu", otp_value=123456):
+        original = sac.secrets.randbelow
+        sac.secrets.randbelow = lambda _limit: otp_value
+        try:
+            return self.student_client.post("/forgot-password", data={"email": email})
+        finally:
+            sac.secrets.randbelow = original
+
+    def test_forgot_password_otp_resets_password_and_keeps_sac_records(self):
+        login_page = self.student_client.get("/login").get_data(as_text=True)
+        self.assertIn('href="/forgot-password"', login_page)
+
+        response = self.request_otp()
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response.headers["Location"].endswith("/forgot-password/verify"))
+
+        wrong = self.student_client.post("/forgot-password/verify", data={"otp": "000000"})
+        self.assertIn("Incorrect OTP. 4 attempt(s) left.", wrong.get_data(as_text=True))
+
+        early_resend = self.student_client.post(
+            "/forgot-password/verify", data={"action": "resend"}, follow_redirects=True
+        )
+        self.assertIn("Please wait", early_resend.get_data(as_text=True))
+
+        verified = self.student_client.post("/forgot-password/verify", data={"otp": "123456"})
+        self.assertEqual(verified.status_code, 302)
+        self.assertTrue(verified.headers["Location"].endswith("/forgot-password/reset"))
+
+        weak = self.student_client.post(
+            "/forgot-password/reset",
+            data={"password": "onlyletters", "confirm_password": "onlyletters"},
+        )
+        self.assertIn("at least one letter and one number", weak.get_data(as_text=True))
+
+        mismatch = self.student_client.post(
+            "/forgot-password/reset",
+            data={"password": "NewPass2026", "confirm_password": "NewPass2027"},
+        )
+        self.assertIn("do not match", mismatch.get_data(as_text=True))
+
+        done = self.student_client.post(
+            "/forgot-password/reset",
+            data={"password": "NewPass2026", "confirm_password": "NewPass2026"},
+        )
+        self.assertEqual(done.status_code, 302)
+        self.assertTrue(done.headers["Location"].endswith("/login"))
+
+        # The OTP cannot be reused once the password has been reset.
+        self.assertEqual(self.student_client.get("/forgot-password/reset").status_code, 302)
+
+        old_login = sac.app.test_client().post(
+            "/login", data={"email": "student@example.edu", "password": "student-password"}
+        )
+        self.assertEqual(old_login.status_code, 200)
+        new_login = sac.app.test_client().post(
+            "/login", data={"email": "student@example.edu", "password": "NewPass2026"}
+        )
+        self.assertEqual(new_login.status_code, 302)
+        with sac.app.app_context():
+            self.assertEqual(sac.User.query.filter_by(role="student").count(), 1)
+            record = sac.db.session.get(sac.SACRecord, self.record_id)
+            self.assertEqual(record.status, "Submitted")
+
+    def test_forgot_password_unknown_email_and_expired_or_exhausted_otp(self):
+        unknown = self.request_otp(email="nobody@example.edu")
+        self.assertEqual(unknown.status_code, 302)
+        with sac.app.app_context():
+            self.assertEqual(sac.PasswordResetOTP.query.count(), 0)
+        unknown_verify = self.student_client.post(
+            "/forgot-password/verify", data={"otp": "123456"}
+        )
+        self.assertIn("expired", unknown_verify.get_data(as_text=True))
+
+        self.request_otp()
+        for _ in range(sac.OTP_MAX_ATTEMPTS):
+            last = self.student_client.post("/forgot-password/verify", data={"otp": "999999"})
+        self.assertIn("Too many incorrect attempts", last.get_data(as_text=True))
+        blocked = self.student_client.post("/forgot-password/verify", data={"otp": "123456"})
+        self.assertNotEqual(blocked.status_code, 302)
+
+        self.request_otp()
+        with sac.app.app_context():
+            otp = sac.PasswordResetOTP.query.order_by(sac.PasswordResetOTP.id.desc()).first()
+            otp.expires_at = sac.datetime.now(sac.timezone.utc) - sac.timedelta(seconds=1)
+            sac.db.session.commit()
+        expired = self.student_client.post("/forgot-password/verify", data={"otp": "123456"})
+        self.assertIn("expired", expired.get_data(as_text=True))
+
+    def phone_photo(self, width, height, orientation=None, quality=95):
+        from PIL import Image
+        buffer = io.BytesIO()
+        image = Image.effect_noise((width, height), 70).convert("RGB")
+        if orientation:
+            exif = Image.Exif()
+            exif[0x0112] = orientation
+            image.save(buffer, "JPEG", quality=quality, exif=exif.tobytes())
+        else:
+            image.save(buffer, "JPEG", quality=quality)
+        return buffer.getvalue()
+
+    def test_mobile_camera_photo_without_extension_is_resized_and_rotated(self):
+        from PIL import Image
+        self.student_client.post(
+            "/login", data={"email": "student@example.edu", "password": "student-password"}
+        )
+        big_photo = self.phone_photo(4000, 3000, orientation=6)
+        self.assertGreater(len(big_photo), 5 * 1024 * 1024)
+        response = self.student_client.post(
+            "/profile",
+            data={
+                **self.valid_profile_values(),
+                # Android pickers can send a name without an extension.
+                "student_photo": (io.BytesIO(big_photo), "image"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(response.status_code, 302)
+        with sac.app.app_context():
+            profile = sac.db.session.get(sac.Student, self.student_profile_id)
+            stored = Path(sac.SAC_UPLOAD_DIR) / profile.photo_filename
+        with Image.open(stored) as saved:
+            self.assertEqual(saved.size, (900, 1200))  # rotated upright, longest side 1200
+        self.assertLess(stored.stat().st_size, 1024 * 1024)
+
+        heic = self.student_client.post(
+            "/profile",
+            data={
+                **self.valid_profile_values(),
+                "student_photo": (io.BytesIO(b"\x00\x00\x00\x18ftypheic" + b"\x00" * 64), "IMG_0001.HEIC"),
+            },
+            content_type="multipart/form-data",
+        )
+        if not sac.HEIF_SUPPORTED:
+            self.assertIn("HEIC", heic.get_data(as_text=True))
+
+        too_big = self.student_client.post(
+            "/profile",
+            data={
+                **self.valid_profile_values(),
+                "student_photo": (io.BytesIO(b"x" * (41 * 1024 * 1024)), "huge.jpg"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(too_big.status_code, 302)
 
 
 if __name__ == "__main__":
