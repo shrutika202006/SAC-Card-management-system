@@ -1690,3 +1690,17 @@ code { padding: 2px 6px; border-radius: 4px; background: #EEF2F8; color: var(--o
     .elective-options { grid-template-columns: minmax(0, 1fr); }
     .coverage-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ---------- staff-assisted password reset ---------- */
+.nav-count { margin-left: auto; min-width: 20px; padding: 1px 7px; border-radius: 999px; background: var(--o-gold); color: var(--o-navy-deep); font-size: 11.5px; font-weight: 700; text-align: center; }
+.temp-password-card { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 18px; padding: 18px 20px; border: 1px solid #BFE5CB; border-left: 4px solid #1E8A4C; border-radius: 10px; background: #F1FAF4; }
+.temp-password-card > div { flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.temp-password-card p { margin: 6px 0 0; color: #3B4556; font-size: 14px; }
+.temp-icon { display: inline-grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; background: #E5F5EB; color: #1E8A4C; flex-shrink: 0; }
+.temp-password { align-self: flex-start; margin-top: 6px; padding: 8px 14px; font-size: 22px; letter-spacing: .08em; background: #fff; border: 1px dashed #1E8A4C; }
+.request-sent { text-align: center; }
+.request-sent-icon { display: inline-grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: #E5F5EB; color: #1E8A4C; font-size: 28px; font-weight: 700; }
+.next-steps { margin: 16px auto 8px; padding-left: 20px; max-width: 360px; text-align: left; color: #3B4556; }
+.next-steps li { margin: 6px 0; }
+.inline-form { display: inline; }
+@media (max-width: 640px) { .temp-password-card { flex-direction: column; } }

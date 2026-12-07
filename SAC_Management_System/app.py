@@ -653,6 +653,20 @@ class ElectiveGroupRule(db.Model):
     choose_count = db.Column(db.Integer, nullable=False, default=1)
 
 
+class PasswordResetRequest(db.Model):
+    """A student's request for a teacher/admin to reset a forgotten password."""
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="Pending")  # Pending / Resolved / Dismissed
+    student_note = db.Column(db.String(300), default="")
+    resolved_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    resolved_by_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
+
+    user = db.relationship("User", foreign_keys=[user_id])
+    resolved_by = db.relationship("User", foreign_keys=[resolved_by_id])
+
+
 class PasswordResetOTP(db.Model):
     """One-time password for a student's forgotten-password reset."""
     id = db.Column(db.Integer, primary_key=True)
@@ -921,7 +935,19 @@ def common_context():
         "current_year": datetime.now().year,
         "today": datetime.now(),
         "demo_mode": DEMO_MODE,
+        "pending_password_requests": pending_password_request_count(),
     }
+
+
+def pending_password_request_count():
+    staff = current_user()
+    if not staff or staff.role not in {"teacher", "admin"}:
+        return 0
+    try:
+        return staff_reset_scope_query(staff).filter(PasswordResetRequest.status == "Pending").count()
+    except SQLAlchemyError:
+        db.session.rollback()
+        return 0
 
 
 def is_teacher(user):
@@ -1156,6 +1182,13 @@ def enforce_staff_password_change():
         }
     ):
         return redirect(url_for("change_password"))
+    if (
+        user
+        and user.role == "student"
+        and user.must_change_password
+        and request.endpoint not in {"student_change_password", "logout", "static", "login"}
+    ):
+        return redirect(url_for("student_change_password"))
 
 
 class ImageValidationError(ValueError):
@@ -1491,8 +1524,48 @@ def reset_session_user():
     return state, user
 
 
+def password_reset_mode():
+    """'email' sends an OTP (needs SMTP); 'staff' sends the request to the class teacher/admin."""
+    configured = os.getenv("PASSWORD_RESET_MODE", "").strip().lower()
+    if configured in {"email", "staff"}:
+        return configured
+    return "email" if smtp_is_configured() else "staff"
+
+
+def request_staff_password_reset(email, note):
+    user = find_student_by_email(email)
+    if not user:
+        return
+    pending = PasswordResetRequest.query.filter_by(user_id=user.id, status="Pending").first()
+    if pending:
+        pending.created_at = datetime.now(timezone.utc)
+        pending.student_note = note or pending.student_note
+    else:
+        db.session.add(PasswordResetRequest(
+            user_id=user.id, created_at=datetime.now(timezone.utc),
+            status="Pending", student_note=note,
+        ))
+    db.session.commit()
+
+
+def generate_temporary_password():
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+    letters = "".join(secrets.choice(alphabet) for _ in range(4))
+    return f"SAC-{letters}-{secrets.randbelow(9000) + 1000}"
+
+
 @app.route("/forgot-password", methods=["GET", "POST"])
 def forgot_password():
+    if password_reset_mode() == "staff":
+        if request.method == "POST":
+            email = request.form.get("email", "").strip()[:254]
+            note = re.sub(r"\s+", " ", request.form.get("note", "")).strip()[:300]
+            if not EMAIL_PATTERN.match(email):
+                flash("Enter the email address you registered with.", "error")
+                return render_template("forgot_password.html", step="staff", email=email, note=note)
+            request_staff_password_reset(email, note)
+            return render_template("forgot_password.html", step="staff_sent", email=email)
+        return render_template("forgot_password.html", step="staff", email="", note="")
     if request.method == "POST":
         email = request.form.get("email", "").strip()[:254]
         if not EMAIL_PATTERN.match(email):
@@ -1619,6 +1692,97 @@ def reset_password():
             return redirect(url_for("login"))
 
     return render_template("forgot_password.html", step="reset", email=user.email)
+
+
+@app.route("/account/password", methods=["GET", "POST"])
+def student_change_password():
+    user = login_required()
+    if not user:
+        return redirect(url_for("login"))
+    if user.role != "student":
+        return redirect(url_for("change_password"))
+    if request.method == "POST":
+        current = request.form.get("current_password", "")
+        password = request.form.get("password", "")
+        confirm = request.form.get("confirm_password", "")
+        error = password_strength_error(password)
+        if not check_password_hash(user.password_hash, current):
+            flash("The current (temporary) password is incorrect.", "error")
+        elif error:
+            flash(error, "error")
+        elif password != confirm:
+            flash("The passwords do not match.", "error")
+        elif password == current:
+            flash("Choose a new password, not the temporary one.", "error")
+        else:
+            user.password_hash = generate_password_hash(password)
+            user.must_change_password = False
+            db.session.commit()
+            flash("Your new password is saved.", "success")
+            return redirect(url_for("profile"))
+    return render_template("student_change_password.html", forced=user.must_change_password)
+
+
+def staff_reset_scope_query(staff):
+    query = (
+        PasswordResetRequest.query.join(User, PasswordResetRequest.user_id == User.id)
+        .join(Student, Student.user_id == User.id)
+        .filter(Student.is_deleted.is_(False))
+    )
+    return staff_assignment_filter(query, staff)
+
+
+@app.route("/staff/password-requests", methods=["GET", "POST"])
+def staff_password_requests():
+    staff = login_required()
+    if not staff:
+        return redirect(login_redirect_url())
+    if not is_teacher(staff):
+        abort(403)
+    temporary = None
+    if request.method == "POST":
+        action = request.form.get("action")
+        reset_request = db.session.get(PasswordResetRequest, request.form.get("request_id", type=int))
+        student_user = (
+            reset_request.user if reset_request
+            else db.session.get(User, request.form.get("user_id", type=int))
+        )
+        if (
+            not student_user or student_user.role != "student" or not student_user.student
+            or not staff_can_access_student(staff, student_user.student)
+        ):
+            abort(404)
+        now = datetime.now(timezone.utc)
+        if action == "reset":
+            temporary_password = generate_temporary_password()
+            student_user.password_hash = generate_password_hash(temporary_password)
+            student_user.must_change_password = True
+            for pending in PasswordResetRequest.query.filter_by(user_id=student_user.id, status="Pending"):
+                pending.status = "Resolved"
+                pending.resolved_at = now
+                pending.resolved_by_id = staff.id
+            db.session.commit()
+            temporary = {
+                "name": student_user.student.name or student_user.email,
+                "email": student_user.email,
+                "password": temporary_password,
+            }
+        elif action == "dismiss" and reset_request:
+            reset_request.status = "Dismissed"
+            reset_request.resolved_at = now
+            reset_request.resolved_by_id = staff.id
+            db.session.commit()
+            flash("Request dismissed.", "success")
+            return redirect(url_for("staff_password_requests"))
+    pending = staff_reset_scope_query(staff).filter(PasswordResetRequest.status == "Pending").order_by(
+        PasswordResetRequest.created_at.desc()
+    ).all()
+    recent = staff_reset_scope_query(staff).filter(PasswordResetRequest.status != "Pending").order_by(
+        PasswordResetRequest.resolved_at.desc().nulls_last()
+    ).limit(15).all()
+    return render_template(
+        "staff_password_requests.html", pending=pending, recent=recent, temporary=temporary,
+    )
 
 
 @app.route("/teacher/login", methods=["GET", "POST"])

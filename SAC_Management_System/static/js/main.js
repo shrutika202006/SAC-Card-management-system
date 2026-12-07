@@ -889,4 +889,16 @@ document.addEventListener("DOMContentLoaded", () => {
             group.forEach(item => { if (!item.checked) item.disabled = checked >= limit; });
         });
     });
+
+    document.querySelectorAll("[data-copy-button]").forEach(button => {
+        button.addEventListener("click", async () => {
+            const value = button.parentElement.querySelector("[data-copy]")?.textContent.trim();
+            try {
+                await navigator.clipboard.writeText(value);
+                button.textContent = "Copied";
+            } catch (error) {
+                button.textContent = "Select and copy";
+            }
+        });
+    });
 });

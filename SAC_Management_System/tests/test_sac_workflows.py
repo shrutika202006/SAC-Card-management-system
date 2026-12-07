@@ -1802,6 +1802,14 @@ class SACWorkflowTests(WorkflowFixture, unittest.TestCase):
 class PasswordResetAndMobileUploadTests(WorkflowFixture, unittest.TestCase):
     """Forgot-password OTP flow and phone-camera photo uploads."""
 
+    def setUp(self):
+        super().setUp()
+        os.environ["PASSWORD_RESET_MODE"] = "email"
+
+    def tearDown(self):
+        os.environ.pop("PASSWORD_RESET_MODE", None)
+        super().tearDown()
+
     def request_otp(self, email="student@example.edu", otp_value=123456):
         original = sac.secrets.randbelow
         sac.secrets.randbelow = lambda _limit: otp_value
@@ -2098,6 +2106,75 @@ class SyllabusSubjectSelectionTests(WorkflowFixture, unittest.TestCase):
             self.assertEqual(minor, ["CS-241-MN-T", "CS-242-MN-P"])
             self.assertTrue(all("Electronics" in s.name for s in record.subjects if s.subject_type == "Optional"))
             self.assertEqual(sum(float(s.credits) for s in record.subjects), 22)
+
+
+class StaffPasswordResetTests(WorkflowFixture, unittest.TestCase):
+    """Without email, forgotten passwords are reset by the class teacher/admin."""
+
+    def setUp(self):
+        super().setUp()
+        os.environ["PASSWORD_RESET_MODE"] = "staff"
+        self.teacher_client.post("/teacher/login", data={"username": "teacher-test", "password": "teacher-password"})
+
+    def tearDown(self):
+        os.environ.pop("PASSWORD_RESET_MODE", None)
+        super().tearDown()
+
+    def test_teacher_gives_temporary_password_and_student_must_change_it(self):
+        sent = self.student_client.post(
+            "/forgot-password", data={"email": "student@example.edu", "note": "Roll 12"}
+        ).get_data(as_text=True)
+        self.assertIn("Request sent", sent)
+        self.student_client.post("/forgot-password", data={"email": "nobody@example.edu"})
+        with sac.app.app_context():
+            self.assertEqual(sac.PasswordResetRequest.query.count(), 1)
+
+        page = self.teacher_client.get("/staff/password-requests").get_data(as_text=True)
+        self.assertIn("student@example.edu", page)
+        self.assertIn("Roll 12", page)
+        with sac.app.app_context():
+            request_id = sac.PasswordResetRequest.query.one().id
+        original = sac.generate_temporary_password
+        sac.generate_temporary_password = lambda: "SAC-TEST-1234"
+        try:
+            reset = self.teacher_client.post(
+                "/staff/password-requests", data={"request_id": request_id, "action": "reset"}
+            ).get_data(as_text=True)
+        finally:
+            sac.generate_temporary_password = original
+        self.assertIn("SAC-TEST-1234", reset)
+        self.assertIn("No pending requests", reset)
+
+        client = sac.app.test_client()
+        login = client.post("/login", data={"email": "student@example.edu", "password": "SAC-TEST-1234"})
+        self.assertEqual(login.status_code, 302)
+        forced = client.get("/profile")
+        self.assertTrue(forced.headers["Location"].endswith("/account/password"))
+        changed = client.post("/account/password", data={
+            "current_password": "SAC-TEST-1234", "password": "MyNewPass9", "confirm_password": "MyNewPass9",
+        })
+        self.assertEqual(changed.status_code, 302)
+        self.assertEqual(client.get("/profile").status_code, 200)
+        relogin = sac.app.test_client().post(
+            "/login", data={"email": "student@example.edu", "password": "MyNewPass9"}
+        )
+        self.assertEqual(relogin.status_code, 302)
+        with sac.app.app_context():
+            self.assertEqual(sac.db.session.get(sac.SACRecord, self.record_id).status, "Submitted")
+
+    def test_teacher_of_another_class_cannot_reset(self):
+        with sac.app.app_context():
+            other = sac.User(
+                username="other-teacher", password_hash=sac.generate_password_hash("other-password"),
+                role="teacher", assigned_faculty="BCA", assigned_class_name="FYBCA",
+            )
+            sac.db.session.add(other)
+            sac.db.session.commit()
+            student_user_id = sac.db.session.get(sac.Student, self.student_profile_id).user_id
+        client = sac.app.test_client()
+        client.post("/teacher/login", data={"username": "other-teacher", "password": "other-password"})
+        denied = client.post("/staff/password-requests", data={"user_id": student_user_id, "action": "reset"})
+        self.assertEqual(denied.status_code, 404)
 
 
 if __name__ == "__main__":
