@@ -871,7 +871,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     syllabusPreview.innerHTML = `<p class="pending"><strong>Pending Syllabus Verification</strong> — the official subjects for this class and semester are not published yet. You can still create the card.</p>`;
                     return;
                 }
-                const groups = data.groups.map(group => `<h4>${escapeHtml(group.title)} (choose ${group.choose})</h4><ul>${group.subjects.map(line).join("")}</ul>`).join("");
+                const groups = data.groups.map(group => `<h4>${escapeHtml(group.title)} (choose ${group.choose})</h4><ul>${group.options.map(option => `<li><strong>${escapeHtml(option.label)}</strong>${option.subjects.length > 1 ? `<ul>${option.subjects.map(line).join("")}</ul>` : (option.subjects[0].course_code ? ` <code>${escapeHtml(option.subjects[0].course_code)}</code>` : "")}</li>`).join("")}</ul>`).join("");
                 syllabusPreview.innerHTML = `<h4>Subjects for this semester (${escapeHtml(data.pattern)})</h4><ul>${data.compulsory.map(line).join("")}</ul>${groups}`;
             } catch (error) {
                 syllabusPreview.hidden = true;

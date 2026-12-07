@@ -2074,5 +2074,31 @@ class SyllabusSubjectSelectionTests(WorkflowFixture, unittest.TestCase):
             ))
 
 
+    def test_bundled_official_bsc_cs_syllabus_minor_option_adds_theory_and_practical(self):
+        with sac.app.app_context():
+            sac.load_bundled_syllabus(verify=True, publish=True)
+            student = sac.db.session.get(sac.Student, self.student_profile_id)
+            student.class_name = "SYBCS"
+            record = sac.db.session.get(sac.SACRecord, self.draft_id)
+            record.semester = "Semester III"
+            sac.db.session.commit()
+            fy = sac.syllabus_offering("BCS / B.Sc. Computer Science", "FYBCS", "Semester I", "2024-25")
+            self.assertEqual(sum(float(s.credits) for s in fy["compulsory"]), 22)
+            self.assertIn("CS-101-T", [s.course_code for s in fy["compulsory"]])
+        page = self.student_client.get(f"/sac/{self.draft_id}/subjects").get_data(as_text=True)
+        self.assertIn("Minor Subject", page)
+        self.assertIn('value="opt:Mathematics"', page)
+        saved = self.student_client.post(
+            f"/sac/{self.draft_id}/subjects", data={"group_Minor Subject": "opt:Electronics"}
+        )
+        self.assertEqual(saved.status_code, 302)
+        with sac.app.app_context():
+            record = sac.db.session.get(sac.SACRecord, self.draft_id)
+            minor = sorted(s.course_code for s in record.subjects if s.subject_type == "Optional")
+            self.assertEqual(minor, ["CS-241-MN-T", "CS-242-MN-P"])
+            self.assertTrue(all("Electronics" in s.name for s in record.subjects if s.subject_type == "Optional"))
+            self.assertEqual(sum(float(s.credits) for s in record.subjects), 22)
+
+
 if __name__ == "__main__":
     unittest.main()

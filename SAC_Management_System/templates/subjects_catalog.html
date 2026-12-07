@@ -33,15 +33,17 @@
                 <small>{% if group.choose == 1 %}Choose exactly one{% else %}Choose exactly {{ group.choose }}{% endif %} *</small>
             </legend>
             <div class="elective-options">
-                {% for subject in group.subjects %}
+                {% for option in group.options %}
                 <label class="elective-option">
-                    <input type="{{ 'radio' if group.choose == 1 else 'checkbox' }}" name="group_{{ group.key }}" value="{{ subject.id }}"
-                        {% if subject.id in selected_ids %}checked{% endif %}
+                    <input type="{{ 'radio' if group.choose == 1 else 'checkbox' }}" name="group_{{ group.key }}" value="{{ option.key }}"
+                        {% if option.key in selected_keys %}checked{% endif %}
                         {% if group.choose == 1 %}required{% endif %}
                         {% if group.choose > 1 %}data-choose-limit="{{ group.choose }}"{% endif %}>
                     <span class="elective-card">
-                        <strong>{{ subject.name }}</strong>
-                        <span>{{ subject.course_code or 'Code not listed' }}{% if subject.credits %} · {{ subject.credits }} credits{% endif %}{% if subject.category %} · {{ subject.category }}{% endif %}</span>
+                        <strong>{{ option.label }}</strong>
+                        {% for subject in option.subjects %}
+                        <span>{% if option.subjects|length > 1 %}{{ subject.name }} · {% endif %}{{ subject.course_code or 'Code not listed' }}{% if subject.credits %} · {{ subject.credits }} credits{% endif %}{% if option.subjects|length == 1 and subject.category %} · {{ subject.category }}{% endif %}</span>
+                        {% endfor %}
                     </span>
                 </label>
                 {% endfor %}

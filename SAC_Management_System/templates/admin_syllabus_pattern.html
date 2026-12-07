@@ -72,7 +72,7 @@
                         <td>{{ subject.name }}</td>
                         <td>{{ subject.category or '—' }}</td>
                         <td>{{ subject.credits or '—' }}</td>
-                        <td>{% if subject.subject_type == 'Optional' %}<span class="badge status-submitted">Optional · {{ subject.elective_group }}</span>{% else %}Compulsory{% endif %}</td>
+                        <td>{% if subject.subject_type == 'Optional' %}<span class="badge status-submitted">Optional · {{ subject.elective_group }}{% if subject.option_label %} → {{ subject.option_label }}{% endif %}</span>{% else %}Compulsory{% endif %}</td>
                         <td>{% if subject.is_verified %}<span class="badge status-approved">Verified</span>{% else %}<span class="badge status-draft">Unverified</span>{% endif %}</td>
                         <td>
                             <details class="row-edit">
@@ -93,6 +93,7 @@
                                         {% for kind in subject_types %}<option {{ 'selected' if subject.subject_type == kind }}>{{ kind }}</option>{% endfor %}
                                     </select>
                                     <input name="elective_group" value="{{ subject.elective_group or '' }}" placeholder="Elective group" aria-label="Elective group">
+                                    <input name="option_label" value="{{ subject.option_label or '' }}" placeholder="Option (chosen together)" aria-label="Option">
                                     <span class="inline-edit-actions">
                                         <button class="mini-btn" name="action" value="update">Save</button>
                                         <button class="mini-btn danger" name="action" value="delete" onclick="return confirm('Remove this subject?')">Remove</button>
@@ -124,7 +125,7 @@
                     <button class="mini-btn">Save rule</button>
                 </form>
                 {% endfor %}
-                <p class="muted small-note">Example: BCS "Mathematics or Electronics" → choose exactly 1 (shown to students as radio buttons).</p>
+                <p class="muted small-note">Example: BCS Minor "Mathematics or Electronics" → choose exactly 1 option (radio buttons). Papers with the same option name are added together.</p>
             </div>
             {% endif %}
 
@@ -167,6 +168,7 @@
                     </label>
                     <label>Elective group<input name="elective_group" placeholder="e.g. BCS Optional"></label>
                     <label>Choose exactly<input name="choose_count" type="number" min="1" max="10" placeholder="1"></label>
+                    <label class="span-2">Option name <small class="muted">(papers chosen together, e.g. "Mathematics" for minor theory + practical)</small><input name="option_label"></label>
                     <button class="btn span-2" name="action" value="add">{{ icon('plus', 17) }} Add subject</button>
                 </form>
             </section>

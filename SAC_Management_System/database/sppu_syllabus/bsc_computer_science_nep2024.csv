@@ -1,0 +1,50 @@
+Faculty,Class,Semester,Category,Subject Name,Course Code,Credits,Type,Elective Group,Choose Count,Option
+BCS,FYBCS,Semester I,Subject 1 (Computer Science),Problem Solving using 'C' Programming,CS-101-T,2,Compulsory,,,
+BCS,FYBCS,Semester I,Subject 1 (Computer Science),Lab Course based on CS-101-T,CS-102-P,2,Compulsory,,,
+BCS,FYBCS,Semester I,Subject 2 (Mathematics),Matrix Algebra,MTC-101-T,2,Compulsory,,,
+BCS,FYBCS,Semester I,Subject 2 (Mathematics),Mathematics Practical I,MTC-102-P,2,Compulsory,,,
+BCS,FYBCS,Semester I,Subject 3 (Electronics),Principles of Analog Electronics,ELC-101-T,2,Compulsory,,,
+BCS,FYBCS,Semester I,Subject 3 (Electronics),Electronics Practical Course I,ELC-102-P,2,Compulsory,,,
+BCS,FYBCS,Semester I,Indian Knowledge System (IKS),Generic IKS,IKS-100-T,2,Compulsory,,,
+BCS,FYBCS,Semester I,Open Elective (OE),Open Elective (GE/OE) - from University Basket (other faculty),,2,Compulsory,,,
+BCS,FYBCS,Semester I,Skill Enhancement (SEC),Statistical Methods for Computer Science I,SEC-101-CS,2,Compulsory,,,
+BCS,FYBCS,Semester I,Ability Enhancement (AEC),English,AEC-101-ENG,2,Compulsory,,,
+BCS,FYBCS,Semester I,Value Education (VEC),EVS-I,VEC-101-ENV,2,Compulsory,,,
+BCS,FYBCS,Semester II,Subject 1 (Computer Science),Advanced C Programming,CS-151-T,2,Compulsory,,,
+BCS,FYBCS,Semester II,Subject 1 (Computer Science),Lab Course Based on CS-151-T,CS-152-P,2,Compulsory,,,
+BCS,FYBCS,Semester II,Subject 2 (Mathematics),Graph Theory,MTC-151-T,2,Compulsory,,,
+BCS,FYBCS,Semester II,Subject 2 (Mathematics),Mathematics Practical II,MTC-152-P,2,Compulsory,,,
+BCS,FYBCS,Semester II,Subject 3 (Electronics),Principles of Digital Electronics,ELC-151-T,2,Compulsory,,,
+BCS,FYBCS,Semester II,Subject 3 (Electronics),Electronics Practical Course II,ELC-152-P,2,Compulsory,,,
+BCS,FYBCS,Semester II,Open Elective (OE),Open Elective (GE/OE) - from University Basket (other faculty),,2,Compulsory,,,
+BCS,FYBCS,Semester II,Skill Enhancement (SEC),Statistical Methods for Computer Science II,SEC-151-CS-P,2,Compulsory,,,
+BCS,FYBCS,Semester II,Ability Enhancement (AEC),English,AEC-151-ENG,2,Compulsory,,,
+BCS,FYBCS,Semester II,Value Education (VEC),EVS-II,VEC-151-ENV,2,Compulsory,,,
+BCS,FYBCS,Semester II,Co-curricular (CC),Co-curricular Course - from University Basket,CC-151-T,2,Compulsory,,,
+BCS,SYBCS,Semester III,Major,Data Structure - I,CS-201-MJ-T,2,Compulsory,,,
+BCS,SYBCS,Semester III,Major,Database Management System I,CS-202-MJ-T,2,Compulsory,,,
+BCS,SYBCS,Semester III,Major Practical,Lab Course based on CS-201-MJ-T & CS-202-MJ-T,CS-203-MJ-P,2,Compulsory,,,
+BCS,SYBCS,Semester III,Vocational Skill (VSC),Software Engineering,CS-221-VSC-T,2,Compulsory,,,
+BCS,SYBCS,Semester III,Indian Knowledge System (IKS),Indian Knowledge System in Computing,CS-201-IKS-T,2,Compulsory,,,
+BCS,SYBCS,Semester III,Field Project (FP),Mini Project,CS-231-FP,2,Compulsory,,,
+BCS,SYBCS,Semester III,Minor,Mathematics (Minor) - Theory,CS-241-MN-T,2,Optional,Minor Subject,1,Mathematics
+BCS,SYBCS,Semester III,Minor,Mathematics (Minor) - Practical,CS-242-MN-P,2,Optional,Minor Subject,1,Mathematics
+BCS,SYBCS,Semester III,Minor,Electronics (Minor) - Theory,CS-241-MN-T,2,Optional,Minor Subject,1,Electronics
+BCS,SYBCS,Semester III,Minor,Electronics (Minor) - Practical,CS-242-MN-P,2,Optional,Minor Subject,1,Electronics
+BCS,SYBCS,Semester III,Open Elective (OE),Open Elective (GE/OE) - from University Basket (other faculty),,2,Compulsory,,,
+BCS,SYBCS,Semester III,Ability Enhancement (AEC),Ability Enhancement Course - from University Basket,AEC-201-T,2,Compulsory,,,
+BCS,SYBCS,Semester III,Co-curricular (CC),Co-curricular Course - from University Basket,CC-201-T,2,Compulsory,,,
+BCS,SYBCS,Semester IV,Major,Data Structure - II,CS-251-MJ-T,2,Compulsory,,,
+BCS,SYBCS,Semester IV,Major,Database Management System II,CS-252-MJ-T,2,Compulsory,,,
+BCS,SYBCS,Semester IV,Major Practical,Lab Course based on CS-251-MJ-T & CS-252-MJ-T,CS-253-MJ-P,2,Compulsory,,,
+BCS,SYBCS,Semester IV,Vocational Skill (VSC),Advanced Python Programming,CS-271-VSC-P,2,Compulsory,,,
+BCS,SYBCS,Semester IV,Field Project (FP),Mini Project,CS-281-FP,2,Compulsory,,,
+BCS,SYBCS,Semester IV,Minor,Mathematics (Minor) - Theory,CS-291-MN-T,2,Optional,Minor Subject,1,Mathematics
+BCS,SYBCS,Semester IV,Minor,Mathematics (Minor) - Practical,CS-292-MN-P,2,Optional,Minor Subject,1,Mathematics
+BCS,SYBCS,Semester IV,Minor,Electronics (Minor) - Theory,CS-291-MN-T,2,Optional,Minor Subject,1,Electronics
+BCS,SYBCS,Semester IV,Minor,Electronics (Minor) - Practical,CS-292-MN-P,2,Optional,Minor Subject,1,Electronics
+BCS,SYBCS,Semester IV,Open Elective (OE),Open Elective (GE/OE) - from University Basket (other faculty),,2,Compulsory,,,
+BCS,SYBCS,Semester IV,Skill Enhancement (SEC),Computer Networks,SEC-251-CS-P,2,Optional,Skill Enhancement Course,1,
+BCS,SYBCS,Semester IV,Skill Enhancement (SEC),Statistical Analysis using R Software,SEC-252-CS-P,2,Optional,Skill Enhancement Course,1,
+BCS,SYBCS,Semester IV,Ability Enhancement (AEC),Ability Enhancement Course - from University Basket,AEC251,2,Compulsory,,,
+BCS,SYBCS,Semester IV,Co-curricular (CC),Co-curricular Course - from University Basket,CC-251-T,2,Compulsory,,,
