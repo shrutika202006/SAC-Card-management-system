@@ -1,0 +1,152 @@
+# SAC Management System — पूर्ण Setup आणि वापर Guide
+
+Sharadabai Pawar Mahila Arts, Commerce and Science College
+Student Academic Card (SAC) Portal
+
+---
+
+## भाग 1: computer वर आधी काय हवे (एकदाच)
+
+| Software | कुठून | लक्षात ठेवा |
+|---|---|---|
+| **Python 3.10 किंवा नवीन** | https://www.python.org/downloads/ | Install करताना **"Add python.exe to PATH"** ✔ करा |
+| **Git** | https://git-scm.com/download/win | सगळे पर्याय default ठेवा |
+| **VS Code** (optional) | https://code.visualstudio.com/ | code बघायला / बदलायला |
+
+---
+
+## भाग 2: Project computer वर आणणे (एकदाच)
+
+**Project आधीपासून असेल तर** हा भाग सोडा आणि भाग 3 वर जा.
+
+नसेल तर: VS Code उघडा → `` Ctrl + ` `` (Terminal) → हे चालवा:
+
+```powershell
+cd "$HOME\Desktop"
+git clone https://github.com/shrutika202006/SAC-Card-management-system.git
+cd SAC-Card-management-system
+```
+
+---
+
+## भाग 3: App चालू करणे — फक्त double-click ✅
+
+Project folder मधली **`start.bat`** file **double-click** करा.
+
+ती आपोआप हे 5 steps करते:
+
+| Step | काय होते |
+|---|---|
+| 1 | GitHub वरून नवीन code घेते (`git pull`) |
+| 2 | Python आहे का ते तपासते |
+| 3 | लागणारे packages install करते (पहिल्यांदा 2–5 मिनिटे) |
+| 4 | Email settings तपासते — **पहिल्यांदा** `sac.by.shrutika20@gmail.com` चा **16 अक्षरी Gmail App Password** विचारते. Paste करून Enter दाबा. (नको असेल तर नुसतेच Enter — मग Forgot Password teacher reset ने चालेल.) |
+| 5 | App चालू करते आणि browser मध्ये **http://127.0.0.1:5000** उघडते |
+
+App बंद करायचा: त्या काळ्या window मध्ये **Ctrl + C**.
+पुढच्या वेळी: पुन्हा **`start.bat`** double-click — एवढेच.
+
+> VS Code Terminal मधून चालवायचे असेल तर:
+> ```powershell
+> .\start.bat
+> ```
+
+---
+
+## भाग 4: Login IDs
+
+| कोण | Login page | Username / Email | Password |
+|---|---|---|---|
+| **Admin** | http://127.0.0.1:5000/admin/login | `admin` | `admin@123` |
+| **Teacher** | http://127.0.0.1:5000/teacher/login | `teacher` | `teacher@123` |
+| **Student** | http://127.0.0.1:5000/register | स्वतः नवीन account बनवा | स्वतः ठेवलेला |
+
+Admin आणि teacher यांना **सगळ्या classes** चे students दिसतात.
+⚠️ हे सोपे passwords फक्त computer वरील testing साठी आहेत.
+
+---
+
+## भाग 5: पहिल्यांदा Admin ने करायचे (एकदाच)
+
+1. Admin login करा.
+2. डावीकडे **SPPU Syllabus** → **NEP 2024 Pattern** उघडा.
+3. वर **Coverage** मध्ये **FYBCS I, II** आणि **SYBCS III, IV** वर एकेक click करा → subjects official SPPU PDF शी जुळवा → **Verify** दाबा.
+4. वर **Publish pattern** दाबा.
+
+आता BSc CS चे students subjects आपोआप पाहू शकतील.
+इतर classes साठी: **Excel template** download करा → SPPU PDF मधून subjects भरा → **Import file** → Verify → Publish.
+
+---
+
+## भाग 6: Process कसा चालतो
+
+### Student
+1. **Register** (`/register`) → नाव, email, password
+2. **My Profile** → फोटो (mobile वरूनही चालतो), मराठी नाव, आई-वडिलांचे नाव, roll no., mobile, पत्ता
+3. **Create New SAC Card** → class, वर्ष, semester (subjects चा preview लगेच दिसतो)
+4. **Application** → admission, fees, scholarship, signature
+5. **Subjects** → compulsory आपोआप; optional मधून एक निवडा (उदा. SYBCS Minor: Mathematics **किंवा** Electronics)
+6. **Submit** → status: *Pending Approval*
+7. मंजुरीनंतर → **SAC Card PDF download**
+8. पुढच्या semester ला त्याच account ने नवीन card (पुन्हा register नको)
+
+### Teacher
+1. Dashboard वर अर्ज दिसतात
+2. अर्ज उघडा → **Approve** (admin कडे जातो) / **Reject** (कारण लिहा) / **Request correction**
+3. **Password Requests** → email नसलेल्या students ना temporary password
+4. **Download Excel** → students ची यादी
+
+### Admin
+1. Teacher-approved अर्जाला **Final Admin Approval** → card *Approved* → PDF मिळते
+2. Dashboard: आकडेवारी, **Export Excel**, **PDF report**
+3. **Archive / Restore / Delete** (फक्त archived cards delete होतात)
+4. **SPPU Syllabus**: import → verify → publish
+5. **Student Records → Reset password**
+
+### Password विसरला तर
+1. Student Login → **Forgot password?** → registered email
+2. त्याच email वर `sac.by.shrutika20@gmail.com` कडून **6 अंकी OTP** (5 मिनिटे)
+3. OTP टाका → नवीन password → "password बदलला" सूचना mail
+4. Email मिळत नसेल तर teacher/admin **Reset password** ने temporary password देतात
+
+---
+
+## भाग 7: Code बदलल्यानंतर GitHub वर पाठवणे
+
+VS Code Terminal मध्ये (project folder मध्ये):
+
+```powershell
+git add .
+git commit -m "काय बदलले ते थोडक्यात"
+git push
+```
+
+Push केल्यावर 1–2 मिनिटांत **live site आपोआप update** होते.
+
+---
+
+## भाग 8: Online (live) site
+
+**https://sac-card-management-system.vercel.app** — कोणालाही share करता येते, install काहीच लागत नाही.
+
+| कोण | Username / Email | Password |
+|---|---|---|
+| Admin | `admin` | `admin@123` |
+| Teacher | `teacher` | `teacher@123` |
+| Student (demo) | `student@demo.com` | `student@123` |
+
+⚠️ Live site वर अजून कायमचा database नाही — data काही वेळाने पुसला जातो (demo). खऱ्या वापरासाठी database जोडावा लागेल.
+
+---
+
+## भाग 9: Error आली तर
+
+| Error | उपाय |
+|---|---|
+| `Python is not installed` | भाग 1 प्रमाणे Python install करा ("Add to PATH" ✔), मग start.bat पुन्हा |
+| `git pull failed` | VS Code मध्ये तुमचे बदल commit करा, किंवा screenshot पाठवा |
+| `Package installation failed` | Internet तपासा, start.bat पुन्हा चालवा |
+| `Address already in use` / port 5000 | आधीची app window शोधून **Ctrl + C**, मग पुन्हा start.bat |
+| Forgot Password: "email could not be sent" | `SAC_Management_System\.env` मधला `SMTP_PASSWORD` चुकीचा — `.env` मधून ती ओळ काढा आणि start.bat पुन्हा चालवा (पुन्हा विचारेल) |
+| Browser मध्ये जुने design | **Ctrl + F5** |
+| Student ला subjects दिसत नाहीत ("Pending Syllabus Verification") | भाग 5 — Admin ने verify + publish करा |
