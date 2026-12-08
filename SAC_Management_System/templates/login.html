@@ -4,7 +4,7 @@
 <section class="form-card narrow">
     <span class="eyebrow">{% if teacher_mode %}ADMINISTRATOR ACCESS{% else %}STUDENT ACCESS{% endif %}</span>
     <h2>{% if admin_mode %}Admin sign in{% elif teacher_mode %}Teacher sign in{% else %}Student sign in{% endif %}</h2>
-    <form method="post">
+    <form method="post">{{ csrf_field() }}
         <label>{% if admin_mode %}Admin Username{% elif teacher_mode %}Teacher Username{% else %}Email ID{% endif %}
             <input {% if teacher_mode %}name="username" autocomplete="username"{% else %}type="text" name="email" inputmode="email" autocomplete="username" placeholder="Email ID (legacy username also accepted)"{% endif %} required>
         </label>

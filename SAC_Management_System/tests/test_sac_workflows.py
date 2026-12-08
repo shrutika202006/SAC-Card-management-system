@@ -18,7 +18,7 @@ os.environ.pop("UPLOAD_DIR", None)
 
 import app as sac
 
-sac.app.config.update(TESTING=True)
+sac.app.config.update(TESTING=True, CSRF_ENABLED=False)
 
 
 def tearDownModule():
@@ -51,9 +51,10 @@ class WorkflowFixture:
             "balance": "0",
             "scholarship_applied": "No",
             "spascsc_previous": "No",
-            "pass_status": "Yes",
+            "pass_status": "Pass",
             "atkt": "No",
             "percentage": "80",
+            "hostel_type": "Up Down",
         }
 
     def setUp(self):
@@ -120,8 +121,9 @@ class SACWorkflowTests(WorkflowFixture, unittest.TestCase):
         form = admin_client.get(f"/admin/sac/new?student_id={student_id}")
         self.assertEqual(form.status_code, 200)
         self.assertIn(b"Create New SAC Card", form.data)
-        self.assertIn(b"Semester VI", form.data)
-        self.assertNotIn(b"Semester VII", form.data)
+        self.assertIn(b'<option value="Semester II"', form.data)
+        self.assertNotIn(b'<option value="Semester III"', form.data)
+        self.assertNotIn(b'<option value="Semester VII"', form.data)
 
         first_card = admin_client.post(
             "/admin/sac/new",
@@ -148,12 +150,23 @@ class SACWorkflowTests(WorkflowFixture, unittest.TestCase):
         self.assertIn(b"already exists", duplicate.data)
         self.assertIn(first_card_number, duplicate.data)
 
-        another_semester = admin_client.post(
+        wrong_year_semester = admin_client.post(
             "/admin/sac/new",
             data={
                 "student_id": str(student_id),
                 "academic_year": "2026-27",
                 "semester": "Semester III",
+            },
+        )
+        self.assertEqual(wrong_year_semester.status_code, 200)
+        self.assertIn(b"For FYBSc, choose", wrong_year_semester.data)
+
+        another_semester = admin_client.post(
+            "/admin/sac/new",
+            data={
+                "student_id": str(student_id),
+                "academic_year": "2025-26",
+                "semester": "Semester II",
             },
         )
         self.assertEqual(another_semester.status_code, 302)
@@ -167,7 +180,7 @@ class SACWorkflowTests(WorkflowFixture, unittest.TestCase):
             ).all()
             self.assertEqual(
                 {record.semester for record in records},
-                {"Semester I", "Semester II", "Semester III"},
+                {"Semester I", "Semester II"},
             )
             original = sac.db.session.get(sac.SACRecord, self.record_id)
             self.assertEqual(
@@ -195,22 +208,22 @@ class SACWorkflowTests(WorkflowFixture, unittest.TestCase):
         )
         self.assertEqual(semester_view.status_code, 200)
         self.assertIn(first_card_number, semester_view.data)
-        self.assertNotIn(f"SAC-202627-{second_card_id:05d}".encode(), semester_view.data)
+        self.assertNotIn(f"SAC-202526-{second_card_id:05d}".encode(), semester_view.data)
 
         student_detail = admin_client.get(f"/admin/students/{student_id}")
         self.assertIn(first_card_number, student_detail.data)
-        self.assertIn(f"SAC-202627-{second_card_id:05d}".encode(), student_detail.data)
+        self.assertIn(f"SAC-202526-{second_card_id:05d}".encode(), student_detail.data)
 
         self.teacher_client.post(
             "/teacher/login",
             data={"username": "teacher-test", "password": "teacher-password"},
         )
         teacher_view = self.teacher_client.get(
-            "/admin/applications?status=all&academic_year=2026-27"
-            "&semester=Semester%20III"
+            "/admin/applications?status=all&academic_year=2025-26"
+            "&semester=Semester%20II"
         )
         self.assertEqual(teacher_view.status_code, 200)
-        self.assertIn(f"SAC-202627-{second_card_id:05d}".encode(), teacher_view.data)
+        self.assertIn(f"SAC-202526-{second_card_id:05d}".encode(), teacher_view.data)
 
         self.student_client.post(
             "/login",
@@ -237,7 +250,7 @@ class SACWorkflowTests(WorkflowFixture, unittest.TestCase):
         profile = self.student_client.get("/profile")
         self.assertIn(f"SAC-202627-{self.record_id:05d}".encode(), profile.data)
         self.assertIn(first_card_number, profile.data)
-        self.assertIn(f"SAC-202627-{second_card_id:05d}".encode(), profile.data)
+        self.assertIn(f"SAC-202526-{second_card_id:05d}".encode(), profile.data)
 
         self.assertEqual(
             self.teacher_client.get(
@@ -286,16 +299,21 @@ class SACWorkflowTests(WorkflowFixture, unittest.TestCase):
         self.assertIn("/profile", legacy_dashboard.location)
         form = self.student_client.get("/sac/new")
         self.assertEqual(form.status_code, 200)
-        self.assertIn(b"Semester VI", form.data)
-        self.assertNotIn(b"Semester VII", form.data)
+        # FY student: only Semester 1 and Semester 2 of the first year are offered.
+        self.assertIn(b'<option value="Semester I"', form.data)
+        self.assertIn(b'<option value="Semester II"', form.data)
+        self.assertNotIn(b'<option value="Semester III"', form.data)
+        self.assertNotIn(b'<option value="Semester VII"', form.data)
+        self.assertIn(b"Semester 2 (Sem II)", form.data)
         self.assertIn(academic_year.encode(), form.data)
 
-        invalid_semester = self.student_client.post(
-            "/sac/new",
-            data={"academic_year": academic_year, "semester": "Semester VII"},
-        )
-        self.assertEqual(invalid_semester.status_code, 200)
-        self.assertIn(b"Please choose a semester from I to VI.", invalid_semester.data)
+        for wrong_semester in ("Semester VII", "Semester III"):
+            invalid_semester = self.student_client.post(
+                "/sac/new",
+                data={"academic_year": academic_year, "semester": wrong_semester},
+            )
+            self.assertEqual(invalid_semester.status_code, 200)
+            self.assertIn(b"For FYBSc, choose Semester 1 (Sem I) or Semester 2 (Sem II).", invalid_semester.data)
 
         created = self.student_client.post(
             "/sac/new",
@@ -1580,9 +1598,13 @@ class SACWorkflowTests(WorkflowFixture, unittest.TestCase):
         self.assertEqual(card.status_code, 200)
         self.assertTrue(card.data.startswith(b"%PDF"))
 
+        # An FY student may only use Semester I / II; free Semester I of 2026-27 for this card.
+        with sac.app.app_context():
+            sac.db.session.get(sac.SACRecord, self.record_id).academic_year = "2025-26"
+            sac.db.session.commit()
         second_application = self.student_client.post(
             "/sac/new",
-            data={"academic_year": "2026-27", "semester": "Semester III"},
+            data={"academic_year": "2026-27", "semester": "Semester I"},
         )
         second_edit_url = second_application.location
         self.student_client.post(
@@ -2176,6 +2198,462 @@ class StaffPasswordResetTests(WorkflowFixture, unittest.TestCase):
         client.post("/teacher/login", data={"username": "other-teacher", "password": "other-password"})
         denied = client.post("/staff/password-requests", data={"user_id": student_user_id, "action": "reset"})
         self.assertEqual(denied.status_code, 404)
+
+
+
+class ClassWiseTeacherFeatureTests(WorkflowFixture, unittest.TestCase):
+    """Class teacher logins, class-wise filtering, subjects, scholarships and form fields."""
+
+    PASSWORD = "student-password"
+
+    def setUp(self):
+        super().setUp()
+        with sac.app.app_context():
+            self.created_logins = sac.ensure_class_teacher_accounts()
+            sac.seed_scholarship_schemes()
+            admin = sac.User(
+                username="main-admin", role="admin",
+                password_hash=sac.generate_password_hash("admin-password"),
+                assigned_faculty="*", assigned_class_name="*",
+            )
+            sac.db.session.add(admin)
+            sac.db.session.commit()
+            self.students = {}
+            for class_name, faculty in (
+                ("FYBCS", "BCS / B.Sc. Computer Science"),
+                ("SYBCS", "BCS / B.Sc. Computer Science"),
+                ("TYBCS", "BCS / B.Sc. Computer Science"),
+                ("FYBSc", "B.Sc."),
+                ("TYBSc", "B.Sc."),
+            ):
+                self.students[class_name] = self.make_student(class_name, faculty)
+
+    def make_student(self, class_name, faculty, status="Submitted"):
+        email = f"{class_name.lower()}@example.edu"
+        user = sac.User(
+            username=f"student-{class_name.lower()}", email=email, role="student",
+            password_hash=sac.generate_password_hash(self.PASSWORD),
+        )
+        user.student = sac.Student(
+            name=f"{class_name} Student", faculty=faculty, class_name=class_name,
+            prn=f"PRN{class_name}", roll_no="7",
+            devanagari_name="विद्यार्थी", mother_name="आई", father_name="वडील",
+            mobile="9876543210", parent_mobile="9876543211", address="Baramati",
+        )
+        sac.db.session.add(user)
+        sac.db.session.flush()
+        semester = sac.class_semesters(class_name)[0]
+        record = sac.SACRecord(
+            student_id=user.student.id, academic_year="2026-27", semester=semester,
+            status=status, faculty=faculty, class_name=class_name,
+            submitted_at=sac.datetime.now(sac.timezone.utc),
+            **self.valid_academic_values(),
+        )
+        sac.db.session.add(record)
+        sac.db.session.commit()
+        return {"user_id": user.id, "student_id": user.student.id, "record_id": record.id, "email": email}
+
+    def staff_login(self, username, password=None, admin=False):
+        client = sac.app.test_client()
+        response = client.post(
+            "/admin/login" if admin else "/teacher/login",
+            data={"username": username, "password": password or f"{username}123"},
+        )
+        return client, response
+
+    def ready_teacher(self, username):
+        """Log in with the initial password and set a permanent one."""
+        client, response = self.staff_login(username)
+        self.assertEqual(response.status_code, 302, username)
+        client.post("/admin/change-password", data={
+            "current_password": f"{username}123",
+            "new_password": "Teacher-Secure-2026",
+            "confirm_password": "Teacher-Secure-2026",
+        })
+        return client
+
+    def test_all_22_class_teacher_logins_exist_and_work(self):
+        expected = {
+            "fyhomesciencesac", "syhomesciencesac", "tyhomesciencesac",
+            "fybasac", "sybasac", "tybasac", "fybcomsac", "sybcomsac", "tybcomsac",
+            "fybcasac", "sybcasac", "tybcasac",
+            "fybcssac", "sybcssac", "tybcssac", "fourthyearbcssac",
+            "fybscsac", "sybscsac", "tybscsac", "fybvocsac", "sybvocsac", "tybvocsac",
+        }
+        self.assertEqual(len(expected), 22)
+        self.assertEqual(set(self.created_logins), expected)
+        with sac.app.app_context():
+            self.assertEqual(sac.ensure_class_teacher_accounts(), [])  # no duplicates
+            for faculty, class_name, username in sac.CLASS_TEACHER_ACCOUNTS:
+                account = sac.User.query.filter_by(username=username).one()
+                self.assertEqual((account.role, account.assigned_faculty, account.assigned_class_name),
+                                 ("teacher", faculty, class_name))
+                self.assertTrue(account.password_hash.startswith(("scrypt:", "pbkdf2:")))
+                self.assertNotIn(f"{username}123", account.password_hash)
+                self.assertTrue(account.must_change_password)
+        for username in sorted(expected):
+            client, response = self.staff_login(username)
+            self.assertEqual(response.status_code, 302, username)
+            self.assertIn("/teacher/dashboard", response.location)
+            # Initial password must be changed before using the dashboard.
+            self.assertIn("/admin/change-password", client.get("/teacher/dashboard").location)
+        _, wrong = self.staff_login("fybcssac", "wrong-password")
+        self.assertEqual(wrong.status_code, 200)
+        self.assertIn(b"Invalid teacher username or password.", wrong.data)
+        # A teacher login cannot be used on the admin login page.
+        _, as_admin = self.staff_login("fybcssac", admin=True)
+        self.assertEqual(as_admin.status_code, 200)
+
+    def test_each_teacher_sees_only_own_class_students_and_applications(self):
+        for username, own_class in (
+            ("fybcssac", "FYBCS"), ("sybcssac", "SYBCS"), ("tybcssac", "TYBCS"),
+            ("fybscsac", "FYBSc"), ("tybscsac", "TYBSc"),
+        ):
+            client = self.ready_teacher(username)
+            page = client.get("/teacher/dashboard").get_data(as_text=True)
+            self.assertIn(f"PRN{own_class}<", page, username)
+            for other_class in self.students:
+                if other_class != own_class:
+                    self.assertNotIn(f"PRN{other_class}<", page, f"{username} sees {other_class}")
+            # Changing the URL cannot widen the class scope.
+            widened = client.get(
+                "/teacher/dashboard?faculty=B.A.&class_name=SYBCS&status=all"
+            ).get_data(as_text=True)
+            self.assertNotIn("PRNSYBCS<" if own_class != "SYBCS" else "PRNTYBCS<", widened)
+            apps = client.get("/admin/applications?status=all").get_data(as_text=True)
+            self.assertIn(f"{own_class} Student<", apps)
+            for other_class, info in self.students.items():
+                if other_class == own_class:
+                    continue
+                self.assertNotIn(f"{other_class} Student<", apps)
+                # IDOR: another class's application id is not reachable.
+                self.assertEqual(client.get(f"/admin/applications/{info['record_id']}").status_code, 404)
+                self.assertEqual(client.post(f"/teacher/sac/{info['record_id']}/approve").status_code, 404)
+                self.assertEqual(client.post(
+                    f"/teacher/sac/{info['record_id']}/reject", data={"remarks": "x"}
+                ).status_code, 404)
+                self.assertEqual(client.get(f"/admin/students/{info['student_id']}/photo").status_code, 404)
+        with sac.app.app_context():
+            for info in self.students.values():
+                self.assertEqual(sac.db.session.get(sac.SACRecord, info["record_id"]).status, "Submitted")
+
+    def test_dashboard_status_semester_filters_and_review_audit(self):
+        client = self.ready_teacher("tybcssac")
+        record_id = self.students["TYBCS"]["record_id"]
+        pending = client.get("/teacher/dashboard?status=pending").get_data(as_text=True)
+        self.assertIn("TYBCS Student<", pending)
+        self.assertIn("PRNTYBCS<", pending)
+        self.assertIn("Semester 1 (Sem V)<", pending)
+        self.assertNotIn("PRNTYBCS<", client.get("/teacher/dashboard?status=approved").get_data(as_text=True))
+        self.assertNotIn("PRNTYBCS<", client.get("/teacher/dashboard?semester=Semester+VI").get_data(as_text=True))
+        self.assertEqual(
+            client.post(f"/teacher/sac/{record_id}/reject", data={"remarks": ""}).status_code, 302
+        )
+        with sac.app.app_context():
+            self.assertEqual(sac.db.session.get(sac.SACRecord, record_id).status, "Submitted")
+        client.post(f"/teacher/sac/{record_id}/reject", data={"remarks": "Fee receipt missing"})
+        with sac.app.app_context():
+            record = sac.db.session.get(sac.SACRecord, record_id)
+            teacher = sac.User.query.filter_by(username="tybcssac").one()
+            self.assertEqual(record.status, "Rejected")
+            self.assertEqual(record.rejection_reason, "Fee receipt missing")
+            self.assertEqual(record.reviewed_by_id, teacher.id)
+            self.assertIsNotNone(record.reviewed_at)
+            record.status = "Submitted"
+            sac.db.session.commit()
+        rejected = client.get("/teacher/dashboard?status=pending").get_data(as_text=True)
+        self.assertIn("PRNTYBCS<", rejected)
+        client.post(f"/teacher/sac/{record_id}/approve")
+        approved = client.get("/teacher/dashboard?status=approved").get_data(as_text=True)
+        self.assertIn("PRNTYBCS<", approved)
+        self.assertIn("Approved (awaiting admin)", approved)
+        admin_client, _ = self.staff_login("main-admin", "admin-password", admin=True)
+        admin_client.post(f"/admin/sac/{record_id}/approve")
+        with sac.app.app_context():
+            self.assertEqual(sac.db.session.get(sac.SACRecord, record_id).status, "Approved")
+        # Admin can reject a pending card of any class with a reason.
+        other_id = self.students["FYBSc"]["record_id"]
+        admin_client.post(f"/admin/sac/{other_id}/reject", data={"remarks": "Duplicate card"})
+        with sac.app.app_context():
+            other = sac.db.session.get(sac.SACRecord, other_id)
+            self.assertEqual((other.status, other.rejection_reason), ("Rejected", "Duplicate card"))
+
+    def test_teacher_subject_management_is_scoped_to_own_class(self):
+        tybcs = self.ready_teacher("tybcssac")
+        page = tybcs.get("/staff/subjects").get_data(as_text=True)
+        self.assertIn("TYBCS Subjects", page)
+        self.assertIn("Semester 1 (Sem V)", page)
+        self.assertNotIn('value="Semester III"', page)
+        for name, code, credits in (
+            ("Python Programming", "BCS301", "4"), ("Java Programming", "BCS302", "4"),
+            ("Database Management", "BCS303", "3"), ("Web Technology", "BCS304", "3"),
+        ):
+            response = tybcs.post("/staff/subjects", data={
+                "action": "add", "semester": "Semester V",
+                "subject_name": name, "course_code": code, "credits": credits,
+            })
+            self.assertEqual(response.status_code, 302)
+        # Duplicates and invalid credits are rejected.
+        tybcs.post("/staff/subjects", data={"action": "add", "semester": "Semester V",
+                                            "subject_name": "python programming", "course_code": "X1", "credits": "4"})
+        tybcs.post("/staff/subjects", data={"action": "add", "semester": "Semester V",
+                                            "subject_name": "Other", "course_code": "BCS301", "credits": "4"})
+        tybcs.post("/staff/subjects", data={"action": "add", "semester": "Semester V",
+                                            "subject_name": "Bad credits", "course_code": "", "credits": "four"})
+        # A teacher cannot push subjects into another class or year through the form.
+        for faculty, class_name, semester in (
+            ("B.Sc.", "FYBSc", "Semester I"),
+            ("BCS / B.Sc. Computer Science", "TYBCS", "Semester III"),
+        ):
+            injected = tybcs.post("/staff/subjects", data={
+                "action": "add", "faculty": faculty, "class_name": class_name, "semester": semester,
+                "subject_name": "Injected", "course_code": "INJ1", "credits": "2",
+            })
+            self.assertEqual(injected.status_code, 403)
+        with sac.app.app_context():
+            subjects = sac.ClassSubject.query.order_by(sac.ClassSubject.id).all()
+            self.assertEqual([s.subject_name for s in subjects], [
+                "Python Programming", "Java Programming", "Database Management", "Web Technology",
+            ])
+            self.assertTrue(all(
+                (s.faculty, s.class_name, s.semester) == ("BCS / B.Sc. Computer Science", "TYBCS", "Semester V")
+                for s in subjects
+            ))
+            python_id = subjects[0].id
+        tybcs.post("/staff/subjects", data={"action": "update", "semester": "Semester V", "subject_id": python_id,
+                                            "subject_name": "Python Programming", "course_code": "BCS301", "credits": "5"})
+        # Another class's teacher cannot edit or delete these subjects.
+        sybcs = self.ready_teacher("sybcssac")
+        for action in ("update", "delete", "toggle"):
+            response = sybcs.post("/staff/subjects", data={
+                "action": action, "subject_id": python_id, "semester": "Semester III",
+                "subject_name": "Hacked", "course_code": "H1", "credits": "1",
+            })
+            self.assertEqual(response.status_code, 404, action)
+        self.assertNotIn(">Python Programming<", sybcs.get("/staff/subjects").get_data(as_text=True))
+        # The admin manages every class.
+        admin_client, _ = self.staff_login("main-admin", "admin-password", admin=True)
+        admin_page = admin_client.get(
+            "/staff/subjects?faculty=BCS+%2F+B.Sc.+Computer+Science&class_name=TYBCS&semester=Semester+V"
+        ).get_data(as_text=True)
+        self.assertIn(">Python Programming<", admin_page)
+        admin_client.post("/staff/subjects", data={
+            "action": "add", "faculty": "B.Sc.", "class_name": "FYBSc", "semester": "Semester I",
+            "subject_name": "Physics I", "course_code": "PHY101", "credits": "2",
+        })
+        with sac.app.app_context():
+            self.assertEqual(sac.db.session.get(sac.ClassSubject, python_id).credits, "5")
+            self.assertEqual(sac.ClassSubject.query.filter_by(class_name="FYBSc").count(), 1)
+        tybcs.post("/staff/subjects", data={"action": "delete", "semester": "Semester V", "subject_id": python_id})
+        with sac.app.app_context():
+            self.assertIsNone(sac.db.session.get(sac.ClassSubject, python_id))
+
+    def test_students_get_their_class_subjects_automatically(self):
+        tybcs = self.ready_teacher("tybcssac")
+        for name, code, credits in (("Python Programming", "BCS301", "4"), ("Java Programming", "BCS302", "4")):
+            tybcs.post("/staff/subjects", data={"action": "add", "semester": "Semester V",
+                                                "subject_name": name, "course_code": code, "credits": credits})
+        tybcs.post("/staff/subjects", data={"action": "add", "semester": "Semester VI",
+                                            "subject_name": "Cloud Computing", "course_code": "BCS351", "credits": "4"})
+        with sac.app.app_context():
+            sac.db.session.get(sac.SACRecord, self.students["TYBCS"]["record_id"]).status = "Approved"
+            sac.db.session.commit()
+        student = sac.app.test_client()
+        student.post("/login", data={"email": "tybcs@example.edu", "password": self.PASSWORD})
+        api = student.get("/api/syllabus?faculty=BCS+%2F+B.Sc.+Computer+Science&class_name=TYBCS"
+                          "&semester=Semester+V&academic_year=2026-27").json
+        self.assertEqual(api["status"], "class")
+        self.assertEqual([s["course_code"] for s in api["subjects"]], ["BCS301", "BCS302"])
+        # Student's photo is required to create a card.
+        with sac.app.app_context():
+            photo = Path(sac.BASE_DIR, "static", "images", "college_logo.png").read_bytes()
+            sac.write_stored_file("tybcs-photo.png", photo, "image/png")
+            sac.db.session.get(sac.Student, self.students["TYBCS"]["student_id"]).photo_filename = "tybcs-photo.png"
+            sac.db.session.commit()
+        created = student.post("/sac/new", data={
+            "faculty": "BCS / B.Sc. Computer Science", "class_name": "TYBCS",
+            "academic_year": "2026-27", "semester": "Semester VI",
+        })
+        self.assertEqual(created.status_code, 302, created.data[:300])
+        new_id = int(created.location.rstrip("/").rsplit("/", 2)[1])
+        with sac.app.app_context():
+            record = sac.db.session.get(sac.SACRecord, new_id)
+            self.assertEqual([(s.name, s.course_code, s.credits) for s in record.subjects],
+                             [("Cloud Computing", "BCS351", "4")])
+            self.assertEqual((record.faculty, record.class_name), ("BCS / B.Sc. Computer Science", "TYBCS"))
+        student.post(f"/sac/{new_id}/edit", data=self.valid_academic_values())
+        subjects_page = student.get(f"/sac/{new_id}/subjects").get_data(as_text=True)
+        self.assertIn("Cloud Computing", subjects_page)
+        self.assertIn("set by your class teacher", subjects_page)
+        self.assertNotIn("Python Programming", subjects_page)  # other semester
+        student.post(f"/sac/{new_id}/submit")
+        # Teacher edits after submission do not change the submitted card.
+        with sac.app.app_context():
+            cloud = sac.ClassSubject.query.filter_by(course_code="BCS351").one()
+            cloud_id = cloud.id
+        tybcs.post("/staff/subjects", data={"action": "update", "semester": "Semester VI", "subject_id": cloud_id,
+                                            "subject_name": "Cloud Computing and DevOps", "course_code": "BCS351", "credits": "3"})
+        with sac.app.app_context():
+            record = sac.db.session.get(sac.SACRecord, new_id)
+            self.assertEqual(record.status, "Submitted")
+            self.assertEqual([(s.name, s.credits) for s in record.subjects], [("Cloud Computing", "4")])
+        # Students of other classes never get TYBCS subjects.
+        other = sac.app.test_client()
+        other.post("/login", data={"email": "sybcs@example.edu", "password": self.PASSWORD})
+        other_api = other.get("/api/syllabus?faculty=BCS+%2F+B.Sc.+Computer+Science&class_name=SYBCS"
+                              "&semester=Semester+III&academic_year=2026-27").json
+        self.assertNotEqual(other_api["status"], "class")
+        with sac.app.app_context():
+            self.assertEqual(sac.active_class_subjects("BCS / B.Sc. Computer Science", "SYBCS", "Semester V"), [])
+
+    def test_sac_form_scholarship_hostel_activities_and_previous_result(self):
+        student = sac.app.test_client()
+        student.post("/login", data={"email": "fybsc@example.edu", "password": self.PASSWORD})
+        record_id = self.students["FYBSc"]["record_id"]
+        with sac.app.app_context():
+            record = sac.db.session.get(sac.SACRecord, record_id)
+            record.status = "Draft"
+            record.division = "A"  # older data must survive
+            sac.db.session.commit()
+            sc_scheme = sac.ScholarshipScheme.query.filter_by(
+                scheme_name="Government of India Post-Matric Scholarship").one()
+            obc_scheme = sac.ScholarshipScheme.query.filter_by(
+                scheme_name="Post Matric Scholarship to OBC Students").one()
+            sc_id, obc_id = sc_scheme.id, obc_scheme.id
+        form = student.get(f"/sac/{record_id}/edit").get_data(as_text=True)
+        self.assertIn("Previous Semester Result: Pass?", form)
+        self.assertNotIn("Previous year result", form)
+        self.assertNotIn('name="division"', form)
+        self.assertNotIn("Division", form)
+        for option in ("Pass", "Fail", "ATKT", "Not Applicable"):
+            self.assertIn(f'<option value="{option}"', form)
+        hostel = form[form.index('id="hostel_type"'):form.index("</select>", form.index('id="hostel_type"'))]
+        self.assertEqual(hostel.count("<option"), 4)  # placeholder + 3
+        for option in ("Up Down", "ADT Hostel", "Private Hostel"):
+            self.assertIn(f'value="{option}"', hostel)
+        self.assertNotIn("Other", hostel)
+        self.assertNotIn("/", hostel.replace("</option>", ""))
+        for option in ("NSS", "NCC", "Earn &amp; Learn", "College Clubs", "Other", "None / Not Applicable"):
+            self.assertIn(option, form)
+        self.assertIn("Government of India Post-Matric Scholarship", form)
+        self.assertIn("MahaDBT", form)
+
+        base = {**self.valid_academic_values(), "category": "Scheduled Caste (SC)",
+                "scholarship_applied": "Yes", "pass_status": "ATKT", "hostel_type": "ADT Hostel"}
+        missing = student.post(f"/sac/{record_id}/edit", data={**base, "scholarship_scheme": ""})
+        self.assertIn(b"Choose the scholarship scheme you applied for.", missing.data)
+        wrong_category = student.post(f"/sac/{record_id}/edit", data={**base, "scholarship_scheme": str(obc_id)})
+        self.assertIn(b"not listed for the selected category", wrong_category.data)
+        other_empty = student.post(f"/sac/{record_id}/edit", data={**base, "scholarship_scheme": "other"})
+        self.assertIn(b"Enter the scholarship name", other_empty.data)
+        bad_hostel = student.post(f"/sac/{record_id}/edit", data={**base, "scholarship_scheme": str(sc_id),
+                                                                  "hostel_type": "Up/Down"})
+        self.assertIn(b"Choose Up Down, ADT Hostel or Private Hostel.", bad_hostel.data)
+        none_combined = student.post(f"/sac/{record_id}/edit", data={
+            **base, "scholarship_scheme": str(sc_id), "activities": ["NSS", "None / Not Applicable"]})
+        self.assertIn(b"cannot be combined", none_combined.data)
+        saved = student.post(f"/sac/{record_id}/edit", data={
+            **base, "scholarship_scheme": str(sc_id),
+            "activities": ["NSS", "Earn & Learn", "Other"], "activities_other": "Drama club, music",
+        })
+        self.assertEqual(saved.status_code, 302)
+        with sac.app.app_context():
+            record = sac.db.session.get(sac.SACRecord, record_id)
+            self.assertEqual(record.scholarship_scheme_id, sc_id)
+            self.assertEqual(record.scholarship_type, "Government of India Post-Matric Scholarship")
+            self.assertEqual(record.scholarship_department, "Social Justice and Special Assistance Department")
+            self.assertEqual(record.pass_status, "ATKT")
+            self.assertEqual(record.hostel_type, "ADT Hostel")
+            self.assertEqual(record.activities, "NSS, Earn & Learn, Other: Drama club, music")
+            self.assertEqual(record.division, "A")
+            self.assertEqual(sac.parse_activities(record.activities),
+                             (["NSS", "Earn & Learn", "Other"], "Drama club, music"))
+        edit_again = student.get(f"/sac/{record_id}/edit").get_data(as_text=True)
+        self.assertIn('value="Drama club, music"', edit_again)
+        # Other scholarship with a typed name, then "No" stores Not Applicable.
+        student.post(f"/sac/{record_id}/edit", data={**base, "scholarship_scheme": "other",
+                                                     "scholarship_other": "College Fee Concession"})
+        with sac.app.app_context():
+            record = sac.db.session.get(sac.SACRecord, record_id)
+            self.assertEqual((record.scholarship_scheme_id, record.scholarship_type),
+                             (None, "Other: College Fee Concession"))
+        student.post(f"/sac/{record_id}/edit", data={**base, "scholarship_applied": "No", "scholarship_scheme": str(obc_id)})
+        with sac.app.app_context():
+            record = sac.db.session.get(sac.SACRecord, record_id)
+            self.assertEqual((record.scholarship_scheme_id, record.scholarship_type), (None, "Not Applicable"))
+            record.scholarship_applied = "Yes"
+            record.scholarship_scheme_id = sc_id
+            record.scholarship_type = "Government of India Post-Matric Scholarship"
+            record.scholarship_department = "Social Justice and Special Assistance Department"
+            sac.db.session.commit()
+        # Teacher and admin see the details; the PDF renders them.
+        teacher = self.ready_teacher("fybscsac")
+        detail = teacher.get(f"/admin/applications/{record_id}").get_data(as_text=True)
+        for text_value in ("Government of India Post-Matric Scholarship", "ADT Hostel",
+                           "Earn &amp; Learn", "Previous semester result", "ATKT"):
+            self.assertIn(text_value, detail)
+        pdf = student.get(f"/sac/{record_id}/download")
+        self.assertEqual(pdf.status_code, 200)
+        self.assertTrue(pdf.data.startswith(b"%PDF"))
+        from pypdf import PdfReader
+        pdf_text = " ".join(" ".join(page.extract_text() for page in PdfReader(io.BytesIO(pdf.data)).pages).split())
+        self.assertIn("Previous Semester Result", pdf_text)
+        self.assertIn("ADT Hostel", pdf_text)
+        self.assertIn("Shardanagar", pdf_text)
+        self.assertNotIn("Division", pdf_text)
+
+    def test_legacy_yes_result_stays_valid_and_admin_manages_schemes(self):
+        with sac.app.app_context():
+            record = sac.db.session.get(sac.SACRecord, self.students["SYBCS"]["record_id"])
+            record.pass_status = "Yes"
+            sac.db.session.commit()
+            self.assertEqual(sac.record_academic_errors(record), {})
+            self.assertEqual(sac.previous_result_label("Yes"), "Pass")
+        admin_client, _ = self.staff_login("main-admin", "admin-password", admin=True)
+        page = admin_client.get("/admin/scholarships").get_data(as_text=True)
+        self.assertIn("Eklavya Scholarship", page)
+        admin_client.post("/admin/scholarships", data={
+            "action": "add", "scheme_name": "Test Local Scheme", "department": "College",
+            "eligible_categories": ["OBC", "SC"], "academic_year": "2026-27", "description": "Test",
+        })
+        with sac.app.app_context():
+            scheme = sac.ScholarshipScheme.query.filter_by(scheme_name="Test Local Scheme").one()
+            self.assertEqual(scheme.eligible_categories, "OBC,SC")
+            scheme_id = scheme.id
+        admin_client.post("/admin/scholarships", data={"action": "toggle", "scheme_id": scheme_id})
+        with sac.app.app_context():
+            self.assertFalse(sac.db.session.get(sac.ScholarshipScheme, scheme_id).is_active)
+        teacher = self.ready_teacher("fybcssac")
+        self.assertEqual(teacher.get("/admin/scholarships").status_code, 403)
+        self.assertEqual(teacher.get("/admin/teachers").status_code, 403)
+        teachers_page = admin_client.get("/admin/teachers").get_data(as_text=True)
+        self.assertIn("fourthyearbcssac", teachers_page)
+        self.assertIn("Semester VII", teachers_page)
+
+    def test_csrf_token_is_required_for_post_forms(self):
+        sac.app.config["CSRF_ENABLED"] = True
+        try:
+            client = sac.app.test_client()
+            blocked = client.post("/teacher/login", data={"username": "fybcssac", "password": "fybcssac123"})
+            self.assertEqual(blocked.status_code, 303)
+            with client.session_transaction() as flask_session:
+                self.assertNotIn("user_id", flask_session)
+            page = client.get("/teacher/login").get_data(as_text=True)
+            token = page.split('name="csrf_token" value="', 1)[1].split('"', 1)[0]
+            allowed = client.post("/teacher/login", data={
+                "username": "fybcssac", "password": "fybcssac123", "csrf_token": token,
+            })
+            self.assertEqual(allowed.status_code, 302)
+            self.assertIn("/teacher/dashboard", allowed.location)
+        finally:
+            sac.app.config["CSRF_ENABLED"] = False
+
+    def test_header_uses_correct_college_name_and_location(self):
+        home = sac.app.test_client().get("/").get_data(as_text=True)
+        self.assertIn("Sharadabai Pawar Mahila Arts, Commerce and Science College", home)
+        self.assertIn("Shardanagar, Malegaon Bk., Baramati, Pune, Maharashtra", home)
+        self.assertIn("Agricultural Development Trust", home)
+        self.assertNotIn("Shardanager", home)
 
 
 if __name__ == "__main__":

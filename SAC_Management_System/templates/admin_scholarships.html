@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Scholarship Schemes | SAC Portal{% endblock %}
+{% macro category_boxes(selected) %}
+<div class="choice-grid">
+    {% for key, label in category_labels.items() %}
+    <label class="choice-pill"><input type="checkbox" name="eligible_categories" value="{{ key }}" {{ "checked" if key in selected else "" }}><span>{{ label }}</span></label>
+    {% endfor %}
+</div>
+{% endmacro %}
+{% block content %}
+<div class="admin-layout">
+    {% include "admin_sidebar.html" %}
+    <div class="admin-main">
+        <header class="ws-head">
+            <div>
+                <p class="ws-crumb">Administration <span aria-hidden="true">/</span> Scholarship Schemes</p>
+                <h2>MahaDBT Scholarship Schemes</h2>
+                <p class="ws-sub">Students see these schemes as a dropdown filtered by their category.</p>
+            </div>
+        </header>
+        <p class="pending-syllabus"><strong>Eligibility</strong>{{ eligibility_note }}</p>
+
+        <section class="card admin-card">
+            <div class="ws-panel-head"><h3>Add scheme</h3></div>
+            <form method="post" class="form-grid">
+                {{ csrf_field() }}
+                <input type="hidden" name="action" value="add">
+                <label>Scheme name *<input name="scheme_name" maxlength="150" required></label>
+                <label>Department *<input name="department" maxlength="150" required list="scheme-departments"></label>
+                <datalist id="scheme-departments">{% for item in departments %}<option value="{{ item }}"></option>{% endfor %}</datalist>
+                <label>Academic year <small class="muted">(blank = every year)</small><input name="academic_year" maxlength="7" placeholder="2026-27"></label>
+                <label class="span-2">Eligibility notes<textarea name="description" maxlength="1000" rows="2"></textarea></label>
+                <fieldset class="span-2 choice-fieldset"><legend>Eligible categories *</legend>{{ category_boxes([]) }}</fieldset>
+                <div class="span-2 actions"><button class="btn" type="submit">{{ icon('plus', 16) }} Add Scheme</button></div>
+            </form>
+        </section>
+
+        <section class="card admin-card">
+            <div class="ws-panel-head"><h3>Catalogue</h3><span class="muted">{{ schemes|length }} scheme(s)</span></div>
+            <div class="table-wrap">
+                <table class="admin-table compact-table">
+                    <thead><tr><th>Scheme</th><th>Department</th><th>Categories</th><th>Year</th><th>Used</th><th>Status</th><th>Actions</th></tr></thead>
+                    <tbody>
+                    {% for scheme in schemes %}
+                    {% set keys = scheme_category_keys(scheme) %}
+                    <tr>
+                        <td class="wrap-cell"><strong>{{ scheme.scheme_name }}</strong>{% if scheme.description %}<br><small class="muted">{{ scheme.description }}</small>{% endif %}</td>
+                        <td class="wrap-cell">{{ scheme.department }}</td>
+                        <td>{% for key in keys|sort %}<span class="tag">{{ category_labels.get(key, key) }}</span> {% endfor %}</td>
+                        <td>{{ scheme.academic_year or 'All' }}</td>
+                        <td>{{ usage.get(scheme.id, 0) }}</td>
+                        <td><span class="badge {{ 'status-approved' if scheme.is_active else 'status-draft' }}">{{ 'Active' if scheme.is_active else 'Inactive' }}</span></td>
+                        <td>
+                            <div class="admin-actions">
+                                <details class="row-edit">
+                                    <summary class="mini-btn">Edit</summary>
+                                    <form method="post" class="row-edit-form wide">
+                                        {{ csrf_field() }}
+                                        <input type="hidden" name="action" value="update">
+                                        <input type="hidden" name="scheme_id" value="{{ scheme.id }}">
+                                        <label>Scheme name<input name="scheme_name" maxlength="150" required value="{{ scheme.scheme_name }}"></label>
+                                        <label>Department<input name="department" maxlength="150" required list="scheme-departments" value="{{ scheme.department }}"></label>
+                                        <label>Academic year<input name="academic_year" maxlength="7" value="{{ scheme.academic_year }}"></label>
+                                        <label>Eligibility notes<textarea name="description" maxlength="1000" rows="2">{{ scheme.description }}</textarea></label>
+                                        {{ category_boxes(keys) }}
+                                        <button class="mini-btn" type="submit">Save</button>
+                                    </form>
+                                </details>
+                                <form method="post">
+                                    {{ csrf_field() }}
+                                    <input type="hidden" name="action" value="toggle">
+                                    <input type="hidden" name="scheme_id" value="{{ scheme.id }}">
+                                    <button class="mini-btn {{ 'danger' if scheme.is_active else '' }}" type="submit">{{ 'Deactivate' if scheme.is_active else 'Activate' }}</button>
+                                </form>
+                            </div>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </div>
+</div>
+{% endblock %}

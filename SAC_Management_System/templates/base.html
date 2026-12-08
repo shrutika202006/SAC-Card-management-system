@@ -1,6 +1,6 @@
 <!doctype html>
 {% from "_icons.html" import icon %}
-{% set workspace_endpoints = ['admin_dashboard', 'teacher_dashboard', 'admin_applications', 'admin_students', 'admin_deletion_history', 'admin_student_detail', 'admin_student_photo', 'admin_application_detail', 'change_password', 'admin_new_sac', 'admin_syllabus', 'admin_syllabus_pattern', 'staff_password_requests'] %}
+{% set workspace_endpoints = ['admin_dashboard', 'teacher_dashboard', 'admin_applications', 'admin_students', 'admin_deletion_history', 'admin_student_detail', 'admin_student_photo', 'admin_application_detail', 'change_password', 'admin_new_sac', 'admin_syllabus', 'admin_syllabus_pattern', 'staff_password_requests', 'class_subjects', 'admin_teachers', 'admin_scholarships'] %}
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -70,7 +70,7 @@
 <a href="{{ url_for('profile') }}" {% if request.endpoint in ['profile', 'profile_photo'] %}class="active" aria-current="page"{% endif %}>My Profile</a>
 {% else %}
 <a href="{{ url_for('admin_dashboard' if logged_user.role == 'admin' else 'teacher_dashboard') }}" {% if request.endpoint in workspace_endpoints %}class="active" aria-current="page"{% endif %}>{% if logged_user.role == 'admin' %}Admin Dashboard{% else %}Teacher Dashboard{% endif %}</a>
-<a href="{{ url_for('admin_subjects') }}">Subject Catalog</a>
+<a href="{{ url_for('class_subjects') }}">Subject Management</a>
 {% endif %}
 <a class="nav-logout" href="{{ url_for('logout') }}">Logout <span class="nav-user">({{ logged_user.email if logged_user.role == 'student' and logged_user.email else logged_user.username }})</span></a>
 {% else %}

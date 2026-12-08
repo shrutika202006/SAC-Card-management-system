@@ -1704,3 +1704,48 @@ code { padding: 2px 6px; border-radius: 4px; background: #EEF2F8; color: var(--o
 .next-steps li { margin: 6px 0; }
 .inline-form { display: inline; }
 @media (max-width: 640px) { .temp-password-card { flex-direction: column; } }
+
+/* ---------- SAC form choices, subject management, teacher dashboard ---------- */
+.choice-fieldset { margin: 0; padding: 14px 16px; border: 1px solid var(--o-line); border-radius: var(--o-radius); background: #FAFBFD; }
+.choice-fieldset legend { padding: 0 6px; font-weight: 600; color: var(--o-ink); }
+.choice-fieldset > p { margin: 0 0 10px; }
+.choice-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+.choice-pill { position: relative; display: inline-flex !important; align-items: center; gap: 8px; margin: 0 !important; padding: 9px 14px; border: 1px solid var(--o-line); border-radius: 999px; background: #fff; font-weight: 500; cursor: pointer; min-height: 44px; }
+.choice-pill input { width: 18px; height: 18px; margin: 0; accent-color: var(--o-navy); }
+.choice-pill:has(input:checked) { border-color: var(--o-navy); background: #EEF2F8; color: var(--o-navy); }
+.choice-fieldset label[data-activities-other-field] { margin-top: 12px; }
+.scholarship-field { display: grid; gap: 10px; }
+.scholarship-field select.long-options { width: 100%; max-width: 100%; text-overflow: ellipsis; }
+.scholarship-field select.long-options option { white-space: normal; }
+.scheme-note { margin: 0; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.row-edit { display: inline-block; position: relative; }
+.row-edit > summary { list-style: none; cursor: pointer; }
+.row-edit > summary::-webkit-details-marker { display: none; }
+.row-edit[open] > summary { background: var(--o-navy-soft) !important; color: #fff; }
+.row-edit-form { display: grid; gap: 8px; min-width: 240px; margin-top: 8px; padding: 12px; border: 1px solid var(--o-line); border-radius: var(--o-radius); background: #fff; box-shadow: var(--o-shadow); }
+.row-edit-form.wide { min-width: min(520px, 80vw); }
+.row-edit-form label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; }
+.inline-form { margin-top: 12px; }
+.tag { display: inline-block; margin: 2px 0; padding: 2px 8px; border-radius: 999px; background: #EEF1F5; color: #3B4556; font-size: 12px; white-space: nowrap; }
+.wrap-cell { min-width: 220px; white-space: normal; overflow-wrap: anywhere; }
+.stat-link { text-decoration: none; color: inherit; transition: box-shadow .15s ease, transform .15s ease; }
+.stat-link:hover, .stat-link:focus-visible { box-shadow: var(--o-shadow-lg); transform: translateY(-1px); }
+.teacher-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; margin-bottom: 14px; }
+.teacher-filters label { display: grid; gap: 4px; font-size: 12.5px; font-weight: 600; color: var(--o-muted); }
+.teacher-filters .search-field { flex: 1 1 240px; }
+.teacher-filters .search-field input { width: 100%; }
+.teacher-table td { vertical-align: top; }
+.teacher-table .table-photo { width: 44px; height: 54px; object-fit: cover; }
+.photo-missing { display: inline-grid; place-items: center; width: 44px; height: 54px; border-radius: 6px; background: #EEF1F5; color: var(--o-muted); }
+.subject-scope { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; }
+.subject-scope label { display: grid; gap: 4px; font-size: 12.5px; font-weight: 600; color: var(--o-muted); }
+.subject-add-form { grid-template-columns: 2fr 1fr 1fr; align-items: end; }
+.subject-add-form .actions { grid-column: 1 / -1; }
+.subject-admin-table code, .readonly-subjects code { white-space: nowrap; }
+@media (max-width: 760px) {
+    .subject-add-form { grid-template-columns: 1fr; }
+    .teacher-filters > *, .subject-scope > * { flex: 1 1 100%; }
+    .teacher-filters select, .subject-scope select { width: 100%; min-width: 0; }
+    .row-edit-form, .row-edit-form.wide { min-width: 0; width: min(92vw, 420px); }
+    .choice-pill { flex: 1 1 calc(50% - 8px); }
+}

@@ -1,0 +1,171 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Subject Management | SAC Portal{% endblock %}
+{% block content %}
+<div class="admin-layout">
+    {% include "admin_sidebar.html" %}
+    <div class="admin-main">
+        <header class="ws-head">
+            <div>
+                <p class="ws-crumb">{{ 'Administration' if logged_user.role == 'admin' else 'Class teacher' }} <span aria-hidden="true">/</span> Subject Management</p>
+                <h2>{{ class_name }} Subjects</h2>
+                <p class="ws-sub">{{ faculty }} · {{ semester|sem_label }}. Students of {{ class_name }} get these subjects on their SAC card automatically.</p>
+            </div>
+        </header>
+
+        <section class="card admin-card">
+            <form class="filter-toolbar subject-scope" method="get" action="{{ url_for('class_subjects') }}">
+                {% if sees_all %}
+                <label>Faculty
+                    <select id="faculty" name="faculty">
+                        {% for item in faculties %}<option value="{{ item }}" {{ "selected" if item == faculty else "" }}>{{ item }}</option>{% endfor %}
+                    </select>
+                </label>
+                <label>Class / Year
+                    <select id="class_name" name="class_name" data-current-class="{{ class_name }}">
+                        {% for item in faculty_classes[faculty] %}<option value="{{ item }}" {{ "selected" if item == class_name else "" }}>{{ item }}</option>{% endfor %}
+                    </select>
+                </label>
+                {% endif %}
+                <label>Semester
+                    <select name="semester">
+                        {% for item in semester_options %}<option value="{{ item }}" {{ "selected" if item == semester else "" }}>{{ item|sem_label }}</option>{% endfor %}
+                    </select>
+                </label>
+                <button class="btn" type="submit">Show subjects</button>
+            </form>
+        </section>
+
+        <section class="card admin-card">
+            <div class="ws-panel-head">
+                <h3>Add subject</h3>
+                <span class="muted">{{ class_name }} · {{ semester|sem_label }}</span>
+            </div>
+            <form method="post" class="form-grid subject-add-form">
+                {{ csrf_field() }}
+                <input type="hidden" name="action" value="add">
+                <input type="hidden" name="faculty" value="{{ faculty }}">
+                <input type="hidden" name="class_name" value="{{ class_name }}">
+                <input type="hidden" name="semester" value="{{ semester }}">
+                <label>Subject name *
+                    <input name="subject_name" maxlength="200" required placeholder="e.g. Python Programming">
+                </label>
+                <label>Course code
+                    <input name="course_code" maxlength="60" placeholder="e.g. BCS301" autocapitalize="characters">
+                </label>
+                <label>Credits *
+                    <input name="credits" inputmode="decimal" maxlength="5" required placeholder="e.g. 4">
+                </label>
+                <div class="actions"><button class="btn" type="submit">{{ icon('plus', 16) }} Add Subject</button></div>
+            </form>
+            {% if official_available %}
+            <form method="post" class="inline-form">
+                {{ csrf_field() }}
+                <input type="hidden" name="action" value="import_official">
+                <input type="hidden" name="faculty" value="{{ faculty }}">
+                <input type="hidden" name="class_name" value="{{ class_name }}">
+                <input type="hidden" name="semester" value="{{ semester }}">
+                <button class="tool-btn" type="submit">{{ icon('book', 16) }} Copy compulsory subjects from the published SPPU syllabus</button>
+            </form>
+            {% endif %}
+        </section>
+
+        <section class="card admin-card">
+            <div class="ws-panel-head">
+                <h3>Subjects for {{ semester|sem_label }}</h3>
+                <span class="muted">{{ subjects|length }} subject(s){% if total_credits %} · {{ total_credits|round(1)|replace('.0', '') }} active credits{% endif %}</span>
+            </div>
+            {% if subjects %}
+            <div class="table-wrap">
+                <table class="admin-table subject-admin-table">
+                    <thead><tr><th>Sr.</th><th>Subject name</th><th>Course code</th><th>Credits</th><th>Status</th><th>Added by</th><th>Actions</th></tr></thead>
+                    <tbody>
+                    {% for subject in subjects %}
+                    <tr>
+                        <td>{{ loop.index }}</td>
+                        <td>{{ subject.subject_name }}</td>
+                        <td><code>{{ subject.course_code or '—' }}</code></td>
+                        <td>{{ subject.credits or '—' }}</td>
+                        <td><span class="badge {{ 'status-approved' if subject.is_active else 'status-draft' }}">{{ 'Active' if subject.is_active else 'Inactive' }}</span></td>
+                        <td>{{ subject.created_by.username if subject.created_by else '—' }}</td>
+                        <td>
+                            <div class="admin-actions">
+                                <details class="row-edit">
+                                    <summary class="mini-btn">Edit</summary>
+                                    <form method="post" class="row-edit-form">
+                                        {{ csrf_field() }}
+                                        <input type="hidden" name="action" value="update">
+                                        <input type="hidden" name="subject_id" value="{{ subject.id }}">
+                                        <input type="hidden" name="faculty" value="{{ faculty }}">
+                                        <input type="hidden" name="class_name" value="{{ class_name }}">
+                                        <input type="hidden" name="semester" value="{{ semester }}">
+                                        <label>Subject name<input name="subject_name" maxlength="200" required value="{{ subject.subject_name }}"></label>
+                                        <label>Course code<input name="course_code" maxlength="60" value="{{ subject.course_code }}"></label>
+                                        <label>Credits<input name="credits" inputmode="decimal" maxlength="5" required value="{{ subject.credits }}"></label>
+                                        <button class="mini-btn" type="submit">Save</button>
+                                    </form>
+                                </details>
+                                <form method="post">
+                                    {{ csrf_field() }}
+                                    <input type="hidden" name="action" value="toggle">
+                                    <input type="hidden" name="subject_id" value="{{ subject.id }}">
+                                    <input type="hidden" name="faculty" value="{{ faculty }}">
+                                    <input type="hidden" name="class_name" value="{{ class_name }}">
+                                    <input type="hidden" name="semester" value="{{ semester }}">
+                                    <button class="mini-btn" type="submit">{{ 'Make inactive' if subject.is_active else 'Make active' }}</button>
+                                </form>
+                                <form method="post" data-confirm="Delete '{{ subject.subject_name }}'? Cards already submitted keep their saved subjects.">
+                                    {{ csrf_field() }}
+                                    <input type="hidden" name="action" value="delete">
+                                    <input type="hidden" name="subject_id" value="{{ subject.id }}">
+                                    <input type="hidden" name="faculty" value="{{ faculty }}">
+                                    <input type="hidden" name="class_name" value="{{ class_name }}">
+                                    <input type="hidden" name="semester" value="{{ semester }}">
+                                    <button class="mini-btn danger" type="submit">Delete</button>
+                                </form>
+                            </div>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <div class="empty-state">
+                <span class="empty-icon">{{ icon('book', 26) }}</span>
+                <strong>No subjects added for {{ class_name }} {{ semester|sem_label }} yet.</strong>
+                <span>Add the subjects above. Until then students see the published SPPU syllabus, if any, or enter subjects themselves.</span>
+            </div>
+            {% endif %}
+        </section>
+
+        {% if sees_all %}
+        <section class="card admin-card">
+            <div class="ws-panel-head"><h3>Subjects added per class</h3><span class="muted">Active subjects</span></div>
+            <div class="table-wrap">
+                <table class="admin-table compact-table">
+                    <thead><tr><th>Faculty</th><th>Class</th><th>Semester 1</th><th>Semester 2</th></tr></thead>
+                    <tbody>
+                    {% for item_faculty, item_classes in faculty_classes.items() %}
+                    {% for item_class in item_classes %}
+                    {% set sems = item_class|class_sems %}
+                    <tr>
+                        <td>{{ item_faculty }}</td>
+                        <td>{{ item_class }}</td>
+                        {% for sem in sems %}
+                        <td><a href="{{ url_for('class_subjects', faculty=item_faculty, class_name=item_class, semester=sem) }}">{{ subject_counts.get((item_faculty, item_class, sem), 0) }} · {{ sem }}</a></td>
+                        {% endfor %}
+                    </tr>
+                    {% endfor %}
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+        {% endif %}
+        {% if logged_user.role == 'admin' %}
+        <p class="muted small-note">The earlier vertical-wise <a href="{{ url_for('admin_subjects') }}">subject catalog</a> is still available.</p>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

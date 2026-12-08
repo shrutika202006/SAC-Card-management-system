@@ -9,7 +9,7 @@
             <p>Manage your profile and track your SAC Card applications.</p>
         </div>
     </div>
-    <form method="post" class="form-grid" enctype="multipart/form-data">
+    <form method="post" class="form-grid" enctype="multipart/form-data">{{ csrf_field() }}
         <label>Email ID
             <input type="email" value="{{ logged_user.email or '' }}" readonly>
         </label>
@@ -139,7 +139,7 @@
                 <tr>
                     <td>SAC-{{ r.academic_year|replace('-', '') }}-{{ "%05d"|format(r.id) }}</td>
                     <td>{{ r.academic_year or '—' }}</td>
-                    <td>{{ r.semester or '—' }}</td>
+                    <td>{{ r.semester|sem_label or '—' }}</td>
                     <td>
                         <span class="badge status-{{ r.status|lower|replace(' ', '-') }}"
                             data-status-url="{{ url_for('sac_status', sac_id=r.id) }}">

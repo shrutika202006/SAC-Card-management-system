@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Teacher Accounts | SAC Portal{% endblock %}
+{% block content %}
+<div class="admin-layout">
+    {% include "admin_sidebar.html" %}
+    <div class="admin-main">
+        <header class="ws-head">
+            <div>
+                <p class="ws-crumb">Administration <span aria-hidden="true">/</span> Teacher Accounts</p>
+                <h2>Teacher Accounts</h2>
+                <p class="ws-sub">One login per faculty and year. Each class teacher sees only the students of that class.</p>
+            </div>
+            {% if missing %}
+            <form method="post">
+                {{ csrf_field() }}
+                <input type="hidden" name="action" value="create_missing">
+                <button class="btn" type="submit">{{ icon('plus', 18) }} Create {{ missing|length }} missing login(s)</button>
+            </form>
+            {% endif %}
+        </header>
+
+        {% if temporary %}
+        <section class="temp-password-card" role="alert">
+            <span class="temp-icon">{{ icon('key', 22) }}</span>
+            <div>
+                <strong>Temporary password for {{ temporary.username }}</strong>
+                <code class="temp-password" data-copy>{{ temporary.password }}</code>
+                <p>Shown only once. The teacher must set a new password at the next login.</p>
+            </div>
+            <button class="tool-btn" type="button" data-copy-button>Copy</button>
+        </section>
+        {% endif %}
+
+        <section class="card admin-card">
+            <div class="ws-panel-head">
+                <h3>Staff logins</h3>
+                <span class="muted">{{ accounts|length }} account(s)</span>
+            </div>
+            <p class="muted">New class logins use the initial password <code>username123</code> (for example <code>fybcssac</code> / <code>fybcssac123</code>) and must change it at first login.</p>
+            <div class="table-wrap">
+                <table class="admin-table compact-table">
+                    <thead><tr><th>Username</th><th>Role</th><th>Faculty</th><th>Class / Year</th><th>Students</th><th>Status</th><th>Actions</th></tr></thead>
+                    <tbody>
+                    {% for account in accounts %}
+                    <tr>
+                        <td><strong>{{ account.username }}</strong>{% if account.must_change_password %}<br><small class="muted">Must change password</small>{% endif %}</td>
+                        <td>{{ 'Administrator' if account.role == 'admin' else 'Teacher' }}</td>
+                        <td>{{ 'All faculties' if account.assigned_faculty == '*' else (account.assigned_faculty or '—') }}</td>
+                        <td>{{ 'All classes' if account.assigned_class_name == '*' else (account.assigned_class_name or 'Not assigned') }}</td>
+                        <td>{{ student_counts.get(account.assigned_class_name, 0) if account.assigned_class_name and account.assigned_class_name != '*' else '—' }}</td>
+                        <td><span class="badge {{ 'status-approved' if account.is_active else 'status-rejected' }}">{{ 'Active' if account.is_active else 'Inactive' }}</span></td>
+                        <td>
+                            {% if account.id != logged_user.id %}
+                            <div class="admin-actions">
+                                <form method="post" data-confirm="{{ 'Deactivate' if account.is_active else 'Activate' }} {{ account.username }}?">
+                                    {{ csrf_field() }}
+                                    <input type="hidden" name="action" value="toggle">
+                                    <input type="hidden" name="user_id" value="{{ account.id }}">
+                                    <button class="mini-btn {{ 'danger' if account.is_active else '' }}" type="submit">{{ 'Deactivate' if account.is_active else 'Activate' }}</button>
+                                </form>
+                                <form method="post" data-confirm="Give {{ account.username }} a new temporary password?">
+                                    {{ csrf_field() }}
+                                    <input type="hidden" name="action" value="reset">
+                                    <input type="hidden" name="user_id" value="{{ account.id }}">
+                                    <button class="mini-btn" type="submit">Reset password</button>
+                                </form>
+                                {% if account.role == 'teacher' and account.assigned_class_name != '*' %}
+                                <details class="row-edit">
+                                    <summary class="mini-btn">Change class</summary>
+                                    <form method="post" class="row-edit-form">
+                                        {{ csrf_field() }}
+                                        <input type="hidden" name="action" value="assign">
+                                        <input type="hidden" name="user_id" value="{{ account.id }}">
+                                        <label>Faculty
+                                            <select name="faculty">
+                                                {% for item in faculties %}<option value="{{ item }}" {{ "selected" if item == account.assigned_faculty else "" }}>{{ item }}</option>{% endfor %}
+                                            </select>
+                                        </label>
+                                        <label>Class
+                                            <select name="class_name">
+                                                {% for item_faculty, item_classes in faculty_classes.items() %}
+                                                <optgroup label="{{ item_faculty }}">
+                                                    {% for item in item_classes %}<option value="{{ item }}" {{ "selected" if item == account.assigned_class_name else "" }}>{{ item }}</option>{% endfor %}
+                                                </optgroup>
+                                                {% endfor %}
+                                            </select>
+                                        </label>
+                                        <button class="mini-btn" type="submit">Save</button>
+                                    </form>
+                                </details>
+                                {% endif %}
+                            </div>
+                            {% else %}<span class="muted">Your account</span>{% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="card admin-card">
+            <div class="ws-panel-head"><h3>Faculties, years and semester mapping</h3><span class="muted">SPPU structure</span></div>
+            <p class="muted">Students see "Semester 1" and "Semester 2" of their year. The database stores the actual university semester shown here.</p>
+            <div class="table-wrap">
+                <table class="admin-table compact-table">
+                    <thead><tr><th>Year</th><th>Semester 1</th><th>Semester 2</th><th>Classes and teacher logins</th></tr></thead>
+                    <tbody>
+                    {% for row in semester_mapping %}
+                    <tr>
+                        <td><strong>{{ row.year }}</strong></td>
+                        <td>{{ row.semesters[0] }}</td>
+                        <td>{{ row.semesters[1] }}</td>
+                        <td>{% for item in row.classes %}<span class="tag">{{ item }} · <code>{{ class_usernames.get(item, '') }}</code></span> {% endfor %}</td>
+                    </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </div>
+</div>
+{% endblock %}

@@ -2,7 +2,7 @@
     <span class="eyebrow">ACADEMIC SETUP</span>
     <h2>Subject Catalog</h2>
     <p>Teachers can add approved subjects for the college.</p>
-    <form method="post" class="form-grid"><label>Vertical<select name="vertical">{% for key,val in verticals.items() %}
+    <form method="post" class="form-grid">{{ csrf_field() }}<label>Vertical<select name="vertical">{% for key,val in verticals.items() %}
                 <option value="{{ key }}">{{ key }} · {{ val }}</option>{% endfor %}</select></label><label>Subject
             name<input name="name" required></label><label>Course code<input
                 name="course_code"></label><label>Credits<input name="credits"></label>

@@ -131,7 +131,7 @@
                         <select name="semester">
                             <option value="">All semesters</option>
                             {% for semester in semesters %}
-                            <option value="{{ semester }}" {{ "selected" if selected_semester == semester else "" }}>{{ semester }}</option>
+                            <option value="{{ semester }}" {{ "selected" if selected_semester == semester else "" }}>{{ semester|sem_label }}</option>
                             {% endfor %}
                         </select>
                     </label>
@@ -152,7 +152,7 @@
             </div>
             {% set can_manage = logged_user.role == 'admin' %}
             {% if can_manage %}
-            <form id="bulk-form" method="post" action="{{ url_for('manage_applications') }}" class="bulk-bar" data-bulk-form>
+            <form id="bulk-form" method="post" action="{{ url_for('manage_applications') }}" class="bulk-bar" data-bulk-form>{{ csrf_field() }}
                 <input type="hidden" name="status" value="{{ selected_status }}">
                 <input type="hidden" name="q" value="{{ search }}">
                 <input type="hidden" name="academic_year" value="{{ selected_academic_year }}">
@@ -199,7 +199,7 @@
                                 {% if application %}SAC-{{ application.academic_year|replace('-', '') }}-{{ "%05d"|format(application.id) }}{% else %}—{% endif %}
                             </td>
                             <td>{{ application.academic_year if application else '—' }}</td>
-                            <td>{{ application.semester if application else '—' }}</td>
+                            <td>{{ application.semester|sem_label if application else '—' }}</td>
                             <td>
                                 {% if application and (student.photo_filename or application.student_photo) %}
                                 <img class="table-photo" src="{{ url_for('sac_image', sac_id=application.id, image_type='photo') }}" alt="Photo of {{ student.name or student.user.username }}">
@@ -239,21 +239,21 @@
                                     {% endif %}
                                     {% if logged_user.role == 'teacher' and application.status in ['Submitted', 'Under Verification', 'Correction Required'] %}
                                     <form method="post" data-confirm="Approve this SAC application?"
-                                        action="{{ url_for('teacher_action', sac_id=application.id, action='approve') }}">
+                                        action="{{ url_for('teacher_action', sac_id=application.id, action='approve') }}">{{ csrf_field() }}
                                         <input type="hidden" name="status" value="{{ selected_status }}">
                                         <input type="hidden" name="q" value="{{ search }}">
                                         <input type="hidden" name="page" value="{{ pagination.page }}">
                                         <button class="mini-btn" type="submit">Approve</button>
                                     </form>
                                     <form method="post" data-confirm="Reject this SAC application?"
-                                        action="{{ url_for('teacher_action', sac_id=application.id, action='reject') }}">
+                                        action="{{ url_for('teacher_action', sac_id=application.id, action='reject') }}">{{ csrf_field() }}
                                         <input type="hidden" name="status" value="{{ selected_status }}">
                                         <input type="hidden" name="q" value="{{ search }}">
                                         <input type="hidden" name="page" value="{{ pagination.page }}">
                                         <input name="remarks" placeholder="Rejection reason" aria-label="Rejection reason" required>
                                         <button class="mini-btn danger" type="submit">Reject</button>
                                     </form>
-                                    <form method="post" action="{{ url_for('teacher_action', sac_id=application.id, action='correction') }}">
+                                    <form method="post" action="{{ url_for('teacher_action', sac_id=application.id, action='correction') }}">{{ csrf_field() }}
                                         <input type="hidden" name="status" value="{{ selected_status }}">
                                         <input type="hidden" name="q" value="{{ search }}">
                                         <input type="hidden" name="page" value="{{ pagination.page }}">
@@ -263,7 +263,7 @@
                                     {% endif %}
                                     {% if logged_user.role == 'admin' and application.status == 'Teacher Approved' %}
                                     <form method="post" data-confirm="Give final approval to this SAC card?"
-                                        action="{{ url_for('admin_action', sac_id=application.id, action='approve') }}">
+                                        action="{{ url_for('admin_action', sac_id=application.id, action='approve') }}">{{ csrf_field() }}
                                         <input type="hidden" name="status" value="{{ selected_status }}">
                                         <input type="hidden" name="q" value="{{ search }}">
                                         <input type="hidden" name="page" value="{{ pagination.page }}">

@@ -20,7 +20,7 @@
             <h1>{{ college_name }}</h1>
             <p>{{ college_address }}</p>
             <h2>STUDENT ACADEMIC CARD</h2>
-            <p>{{ record.academic_year }} · {{ record.semester }}</p>
+            <p>{{ record.academic_year }} · {{ record.semester|sem_label }}</p>
         </div>
         {% if record.student.photo_filename or record.student_photo %}
         <img class="student-photo" src="{{ url_for('sac_image', sac_id=record.id, image_type='photo') }}" alt="Student photo">
@@ -37,7 +37,7 @@
             <span>विद्यार्थ्याचे पूर्ण नाव (मराठी)</span><b lang="mr">{{ record.student.devanagari_name or '—' }}</b>
             <span>आईचे नाव</span><b lang="mr">{{ record.student.mother_name or '—' }}</b>
             <span>वडिलांचे नाव</span><b lang="mr">{{ record.student.father_name or '—' }}</b>
-            <span>Faculty / Class</span><b>{{ record.student.faculty or '—' }} / {{ record.student.class_name or '—' }}</b>
+            <span>Faculty / Class</span><b>{{ record.faculty or record.student.faculty or '—' }} / {{ record.class_name or record.student.class_name or '—' }}</b>
             <span>Roll number</span><b>{{ record.student.roll_no or '—' }}</b>
             <span>Mobile</span><b>{{ record.student.mobile or '—' }}</b>
             <span>Parent mobile</span><b>{{ record.student.parent_mobile or '—' }}</b>
@@ -62,20 +62,21 @@
                 ('Fees paid', record.fees_paid),
                 ('Installment', record.installment),
                 ('Balance', record.balance),
-                ('Scholarship', record.scholarship_type),
                 ('Scholarship applied', record.scholarship_applied),
+                ('Scholarship scheme', record.scholarship_type),
+                ('Scheme department', record.scholarship_department),
                 ('Last year dues', record.last_year_dues),
                 ('Previous college', record.previous_college),
                 ('Previous college SPACSC', record.spascsc_previous),
-                ('Pass', record.pass_status),
+                ('Previous semester result', record.pass_status|previous_result),
                 ('ATKT', record.atkt),
                 ('Failed papers', record.failed_papers),
                 ('Percentage', record.percentage),
                 ('CGPA/SGPA', record.cgpa_sgpa),
-                ('Hostel', record.hostel_type),
+                ('Hostel / Residence', record.hostel_type),
                 ('Hostel/Room', record.hostel_name_room),
                 ('Rector/Manager', record.rector_manager),
-                ('Activities', record.activities)
+                ('NSS / NCC / Earn & Learn / Clubs', record.activities)
             ] %}
             <span>{{ label }}</span><b>{{ value or '—' }}</b>
             {% endfor %}
@@ -132,7 +133,7 @@
     {% endif %}
 </article>
 {% if not print_mode and logged_user.role == 'student' %}
-<form class="submit-row" method="post" action="{{ url_for('submit_sac', sac_id=record.id) }}">
+<form class="submit-row" method="post" action="{{ url_for('submit_sac', sac_id=record.id) }}">{{ csrf_field() }}
     <button class="btn" {% if record.status in ['Submitted', 'Under Verification', 'Approved'] %}disabled{% endif %}>
         Submit for Teacher Approval
     </button>

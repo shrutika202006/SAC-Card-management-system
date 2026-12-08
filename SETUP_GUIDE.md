@@ -61,8 +61,35 @@ App बंद करायचा: त्या काळ्या window मध�
 | **Teacher** | http://127.0.0.1:5000/teacher/login | `teacher` | `teacher@123` |
 | **Student** | http://127.0.0.1:5000/register | स्वतः नवीन account बनवा | स्वतः ठेवलेला |
 
-Admin आणि teacher यांना **सगळ्या classes** चे students दिसतात.
+`admin` आणि `teacher` यांना **सगळ्या classes** चे students दिसतात.
 ⚠️ हे सोपे passwords फक्त computer वरील testing साठी आहेत.
+
+### Class-wise Teacher Logins (22) — प्रत्येक teacher ला फक्त स्वतःचा वर्ग दिसतो
+
+Login page: `/teacher/login`. पहिला password = **username + 123** (उदा. `fybcssac` / `fybcssac123`).
+पहिल्या login ला नवीन password (किमान 12 अक्षरे) ठेवावा लागतो.
+
+| Faculty | FY | SY | TY | Fourth Year |
+|---|---|---|---|---|
+| Home Science | `fyhomesciencesac` | `syhomesciencesac` | `tyhomesciencesac` | — |
+| B.A. | `fybasac` | `sybasac` | `tybasac` | — |
+| B.Com. | `fybcomsac` | `sybcomsac` | `tybcomsac` | — |
+| BCA | `fybcasac` | `sybcasac` | `tybcasac` | — |
+| BCS | `fybcssac` | `sybcssac` | `tybcssac` | `fourthyearbcssac` |
+| B.Sc. | `fybscsac` | `sybscsac` | `tybscsac` | — |
+| B.Voc. | `fybvocsac` | `sybvocsac` | `tybvocsac` | — |
+
+Teacher password विसरला तर: Admin → **Teacher Accounts** → Reset password.
+
+### Semester mapping
+
+Student ला फक्त त्याच्या वर्षाचे **Semester 1 / Semester 2** दिसतात; database मध्ये खरे university semester save होतात:
+FY → I, II · SY → III, IV · TY → V, VI · Fourth Year → VII, VIII.
+
+### Subjects
+
+Class teacher → **Subject Management** मध्ये subjects (नाव, course code, credits) add करतो.
+त्या वर्गाच्या students च्या SAC card मध्ये ते आपोआप येतात. आधी submit/approve झालेल्या cards मधले subjects बदलत नाहीत.
 
 ---
 
@@ -132,10 +159,10 @@ Push केल्यावर 1–2 मिनिटांत **live site आप�
 | कोण | Username / Email | Password |
 |---|---|---|
 | Admin | `admin` | `admin@123` |
-| Teacher | `teacher` | `teacher@123` |
-| Student (demo) | `student@demo.com` | `student@123` |
+| Teacher (सगळे वर्ग) | `teacher` | `teacher@123` |
+| Class teacher | भाग 4 मधील 22 usernames | username + `123` (पहिल्यांदा) |
 
-⚠️ Live site वर अजून कायमचा database नाही — data काही वेळाने पुसला जातो (demo). खऱ्या वापरासाठी database जोडावा लागेल.
+Live site चा data कायमच्या PostgreSQL database मध्ये राहतो.
 
 ---
 

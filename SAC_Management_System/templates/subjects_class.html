@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Subjects | SAC Portal{% endblock %}
+{% block content %}
+<section class="form-card subject-picker">
+    <div class="page-heading">
+        <div>
+            <span class="eyebrow">{{ record.academic_year }} · {{ record.semester|sem_label }}</span>
+            <h2>Subjects Offered</h2>
+            <p>{{ record.class_name or record.student.class_name }} · {{ record.faculty or record.student.faculty }} — subjects set by your class teacher. You do not need to type them.</p>
+        </div>
+    </div>
+
+    {% if list_changed %}
+    <p class="pending-syllabus" role="status"><strong>Your class teacher updated the subject list.</strong> Click "Use these subjects" to update this SAC card.</p>
+    {% elif already_saved %}
+    <p class="notice success" role="status">These subjects are saved on your SAC card.</p>
+    {% endif %}
+
+    <form method="post">
+        {{ csrf_field() }}
+        <h3 class="picker-heading">{{ icon('check', 18) }} Subjects for {{ record.semester|sem_label }} <small>fetched automatically</small></h3>
+        <div class="table-wrap">
+            <table class="subject-table readonly-subjects">
+                <thead><tr><th>Sr.</th><th>Course code</th><th>Subject name</th><th>Credits</th></tr></thead>
+                <tbody>
+                {% for subject in class_list %}
+                <tr>
+                    <td>{{ loop.index }}</td>
+                    <td><code>{{ subject.course_code or '—' }}</code></td>
+                    <td>{{ subject.subject_name }}</td>
+                    <td>{{ subject.credits or '—' }}</td>
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if total_credits %}<p class="muted credit-total">Total credits: <strong>{{ total_credits|round(1)|replace('.0', '') }}</strong></p>{% endif %}
+        <div class="actions">
+            <button class="btn">{{ 'Use these subjects' if not already_saved else 'Save again' }}</button>
+            <a class="btn secondary" href="{{ url_for('sac_preview', sac_id=record.id) }}">Preview SAC →</a>
+        </div>
+        <p class="muted small-note">Subjects are saved separately for each semester. Cards that are already submitted or approved keep their saved subjects.</p>
+    </form>
+</section>
+{% endblock %}

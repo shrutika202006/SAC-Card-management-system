@@ -21,12 +21,17 @@
     {% endif %}
     <a href="{{ url_for('staff_password_requests') }}"
         {% if request.endpoint == 'staff_password_requests' %}class="active" aria-current="page"{% endif %}>{{ icon('key', 18) }}<span>Password Requests</span>{% if pending_password_requests %}<b class="nav-count">{{ pending_password_requests }}</b>{% endif %}</a>
+    <a href="{{ url_for('class_subjects') }}"
+        {% if request.endpoint == 'class_subjects' %}class="active" aria-current="page"{% endif %}>{{ icon('book', 18) }}<span>Subject Management</span></a>
     {% if logged_user.role == 'admin' %}
+    <a href="{{ url_for('admin_teachers') }}"
+        {% if request.endpoint == 'admin_teachers' %}class="active" aria-current="page"{% endif %}>{{ icon('users', 18) }}<span>Teacher Accounts</span></a>
+    <a href="{{ url_for('admin_scholarships') }}"
+        {% if request.endpoint == 'admin_scholarships' %}class="active" aria-current="page"{% endif %}>{{ icon('layers', 18) }}<span>Scholarship Schemes</span></a>
     <a href="{{ url_for('admin_syllabus') }}"
         {% if request.endpoint in ['admin_syllabus', 'admin_syllabus_pattern'] %}class="active" aria-current="page"{% endif %}>{{ icon('book', 18) }}<span>SPPU Syllabus</span></a>
     {% endif %}
     <span class="admin-sidebar-title">Account</span>
-    <a href="{{ url_for('admin_subjects') }}">{{ icon('book', 18) }}<span>Subject Catalog</span></a>
     <a href="{{ url_for('change_password') }}"
         {% if request.endpoint == 'change_password' %}class="active" aria-current="page"{% endif %}>{{ icon('key', 18) }}<span>Change Password</span></a>
     <a class="admin-logout" href="{{ url_for('logout') }}">{{ icon('logout', 18) }}<span>Logout</span></a>

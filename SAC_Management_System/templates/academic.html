@@ -4,14 +4,14 @@
 <section class="form-card">
     <div class="page-heading">
         <div>
-            <span class="eyebrow">{{ record.academic_year }} · {{ record.semester }}</span>
+            <span class="eyebrow">{{ record.academic_year }} · {{ record.semester|sem_label }}</span>
             <h2>Academic & SAC Details</h2>
         </div>
         <span class="badge status-{{ record.status|lower|replace(' ', '-') }}">
             {{ status_labels.get(record.status, record.status) }}
         </span>
     </div>
-    <form method="post" class="form-grid academic-form" enctype="multipart/form-data">
+    <form method="post" class="form-grid academic-form" enctype="multipart/form-data">{{ csrf_field() }}
         <label for="admission_date">Admission date *
             <input id="admission_date" name="admission_date"
                 value="{{ form_values.get('admission_date', record.admission_date or '') }}"
@@ -56,15 +56,6 @@
                 {% if field_errors.get('balance') %}class="field-invalid" aria-invalid="true" aria-describedby="balance-error"{% endif %}>
             {% if field_errors.get('balance') %}<small id="balance-error" class="field-error" role="alert">{{ field_errors.balance }}</small>{% endif %}
         </label>
-        <label for="scholarship_type">Scholarship type
-            <input id="scholarship_type" name="scholarship_type"
-                value="{{ form_values.get('scholarship_type', record.scholarship_type or '') }}"
-                data-required-if="scholarship_applied=Yes"
-                data-required-message="Enter the scholarship name or type."
-                {% if form_values.get('scholarship_applied', record.scholarship_applied)=='Yes' %}required{% endif %}
-                {% if field_errors.get('scholarship_type') %}class="field-invalid" aria-invalid="true" aria-describedby="scholarship_type-error"{% endif %}>
-            {% if field_errors.get('scholarship_type') %}<small id="scholarship_type-error" class="field-error" role="alert">{{ field_errors.scholarship_type }}</small>{% endif %}
-        </label>
         <label for="scholarship_applied">Scholarship applied? *
             <select id="scholarship_applied" name="scholarship_applied" required
                 data-required-message="कृपया योग्य माहिती निवडा."
@@ -79,6 +70,38 @@
             </select>
             {% if field_errors.get('scholarship_applied') %}<small id="scholarship_applied-error" class="field-error" role="alert">{{ field_errors.scholarship_applied }}</small>{% endif %}
         </label>
+        <div class="span-2 scholarship-field" data-scholarship-field>
+            <label for="scholarship_scheme">Scholarship type (MahaDBT scheme)
+                <select id="scholarship_scheme" name="scholarship_scheme" class="long-options{% if field_errors.get('scholarship_scheme') %} field-invalid{% endif %}"
+                    data-required-if="scholarship_applied=Yes"
+                    data-required-message="Choose the scholarship scheme you applied for."
+                    {% if field_errors.get('scholarship_scheme') %}aria-invalid="true" aria-describedby="scholarship_scheme-error"{% endif %}>
+                    <option value="">Choose scholarship scheme</option>
+                    <option value="na" {{ "selected" if scholarship_choice == 'na' else "" }}>Not Applicable</option>
+                    {% if scholarship_choice == 'legacy' or (record.scholarship_type and not record.scholarship_scheme_id and record.scholarship_type not in ['Not Applicable'] and not record.scholarship_type.startswith('Other: ')) %}
+                    <option value="legacy" data-categories="ALL" {{ "selected" if scholarship_choice == 'legacy' else "" }}>{{ record.scholarship_type }} (saved earlier)</option>
+                    {% endif %}
+                    {% for department, schemes in scholarship_groups %}
+                    <optgroup label="{{ department }}">
+                        {% for scheme in schemes %}
+                        <option value="{{ scheme.id }}" data-categories="{{ scheme_category_keys(scheme)|join(',') }}"
+                            title="{{ scheme.description }}"
+                            {{ "selected" if scholarship_choice == scheme.id|string else "" }}>{{ scheme.scheme_name }}</option>
+                        {% endfor %}
+                    </optgroup>
+                    {% endfor %}
+                    <option value="other" data-categories="ALL" {{ "selected" if scholarship_choice == 'other' else "" }}>Other (type the scheme name)</option>
+                </select>
+                {% if field_errors.get('scholarship_scheme') %}<small id="scholarship_scheme-error" class="field-error" role="alert">{{ field_errors.scholarship_scheme }}</small>{% endif %}
+            </label>
+            <label for="scholarship_other" data-scholarship-other {% if scholarship_choice != 'other' %}hidden{% endif %}>Other scholarship name
+                <input id="scholarship_other" name="scholarship_other" maxlength="120" value="{{ scholarship_other }}"
+                    data-required-message="Enter the scholarship name.">
+            </label>
+            <p class="muted scheme-note" data-scheme-description aria-live="polite"></p>
+            <p class="muted scheme-note"><small>{{ scholarship_note }}</small></p>
+            <script type="application/json" data-category-keys>{{ category_scheme_keys|tojson }}</script>
+        </div>
         <label for="last_year_dues">Last year dues, if any
             <input id="last_year_dues" name="last_year_dues"
                 value="{{ form_values.get('last_year_dues', record.last_year_dues or '') }}">
@@ -101,16 +124,16 @@
             </select>
             {% if field_errors.get('spascsc_previous') %}<small id="spascsc_previous-error" class="field-error" role="alert">{{ field_errors.spascsc_previous }}</small>{% endif %}
         </label>
-        <label for="pass_status">Previous year result: Pass? *
+        <label for="pass_status">Previous Semester Result: Pass? *
             <select id="pass_status" name="pass_status" required
                 data-required-message="कृपया योग्य माहिती निवडा."
                 {% if field_errors.get('pass_status') %}class="field-invalid" aria-invalid="true" aria-describedby="pass_status-error"{% endif %}>
                 <option value="">Choose</option>
-                {% for option in ['Yes', 'No'] %}
-                <option value="{{ option }}"
-                    {{ "selected" if form_values.get('pass_status', record.pass_status)==option else "" }}>
-                    {{ option }}
-                </option>
+                {% if record.pass_status == 'No' %}
+                <option value="No" {{ "selected" if pass_status_value == 'No' else "" }}>Not passed (saved earlier)</option>
+                {% endif %}
+                {% for option in previous_result_options %}
+                <option value="{{ option }}" {{ "selected" if pass_status_value == option else "" }}>{{ option }}</option>
                 {% endfor %}
             </select>
             {% if field_errors.get('pass_status') %}<small id="pass_status-error" class="field-error" role="alert">{{ field_errors.pass_status }}</small>{% endif %}
@@ -211,24 +234,43 @@
         <label for="grade">Grade
             <input id="grade" name="grade" value="{{ form_values.get('grade', record.grade or '') }}">
         </label>
-        <label for="division">Division
-            <input id="division" name="division" value="{{ form_values.get('division', record.division or '') }}">
+        <label for="hostel_type">Hostel / Residence *
+            <select id="hostel_type" name="hostel_type" required data-required-message="Choose Up Down, ADT Hostel or Private Hostel."
+                {% if field_errors.get('hostel_type') %}class="field-invalid" aria-invalid="true" aria-describedby="hostel_type-error"{% endif %}>
+                <option value="">Choose</option>
+                {% for option in hostel_options %}
+                <option value="{{ option }}" {{ "selected" if form_values.get('hostel_type', record.hostel_type)==option else "" }}>{{ option }}</option>
+                {% endfor %}
+            </select>
+            {% if field_errors.get('hostel_type') %}<small id="hostel_type-error" class="field-error" role="alert">{{ field_errors.hostel_type }}</small>{% endif %}
         </label>
-        <label for="hostel_type">Up/down / ADT / other hostel
-            <input id="hostel_type" name="hostel_type"
-                value="{{ form_values.get('hostel_type', record.hostel_type or '') }}">
-        </label>
-        <label for="hostel_name_room">Hostel name and room number
+        <label for="hostel_name_room" data-hostel-detail>Hostel name and room number
             <input id="hostel_name_room" name="hostel_name_room"
                 value="{{ form_values.get('hostel_name_room', record.hostel_name_room or '') }}">
         </label>
-        <label for="rector_manager">Rector/Manager name and contact
+        <label for="rector_manager" data-hostel-detail>Rector/Manager name and contact
             <input id="rector_manager" name="rector_manager"
                 value="{{ form_values.get('rector_manager', record.rector_manager or '') }}">
         </label>
-        <label class="span-2" for="activities">NSS / NCC / Earn & Learn / clubs
-            <textarea id="activities" name="activities">{{ form_values.get('activities', record.activities or '') }}</textarea>
-        </label>
+        <fieldset class="span-2 choice-fieldset" data-activities>
+            <legend>NSS / NCC / Earn &amp; Learn / Clubs / Other</legend>
+            <p class="muted">Select every activity you take part in.</p>
+            <div class="choice-grid">
+                {% for option in activity_options %}
+                <label class="choice-pill">
+                    <input type="checkbox" name="activities" value="{{ option }}"
+                        {% if option == 'None / Not Applicable' %}data-activity-none{% elif option == 'Other' %}data-activity-other{% endif %}
+                        {{ "checked" if option in activity_selected else "" }}>
+                    <span>{{ option }}</span>
+                </label>
+                {% endfor %}
+            </div>
+            <label for="activities_other" data-activities-other-field {% if 'Other' not in activity_selected %}hidden{% endif %}>Other activity
+                <input id="activities_other" name="activities_other" maxlength="200" value="{{ activity_other }}"
+                    data-required-message="Enter the other activity name.">
+            </label>
+            {% if field_errors.get('activities') %}<small class="field-error" role="alert">{{ field_errors.activities }}</small>{% endif %}
+        </fieldset>
         <div class="upload-grid span-2">
             <section class="upload-card">
                 <h3>Upload Student Signature</h3>

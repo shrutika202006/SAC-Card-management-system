@@ -8,7 +8,7 @@
             <div>
                 <span class="eyebrow">APPLICATION REVIEW</span>
                 <h2>{{ record.student.name or record.student.user.username }}</h2>
-                <p>SAC-{{ record.academic_year|replace('-', '') }}-{{ "%05d"|format(record.id) }} · {{ record.academic_year }} · {{ record.semester }}</p>
+                <p>SAC-{{ record.academic_year|replace('-', '') }}-{{ "%05d"|format(record.id) }} · {{ record.academic_year }} · {{ record.semester|sem_label }}</p>
             </div>
             <div class="actions-inline">
                 {% if logged_user.role == 'admin' %}
@@ -42,17 +42,23 @@
             <article class="detail-card">
                 <h3>Academic &amp; SAC Information</h3>
                 <dl class="detail-list">
-                    <dt>Course / Faculty</dt><dd>{{ record.student.faculty or '—' }}</dd>
-                    <dt>Department / Class</dt><dd>{{ record.student.class_name or '—' }}</dd>
+                    <dt>Course / Faculty</dt><dd>{{ record.faculty or record.student.faculty or '—' }}</dd>
+                    <dt>Department / Class</dt><dd>{{ record.class_name or record.student.class_name or '—' }}</dd>
                     <dt>Academic year</dt><dd>{{ record.academic_year or '—' }}</dd>
-                    <dt>Semester</dt><dd>{{ record.semester or '—' }}</dd>
+                    <dt>Semester</dt><dd>{{ record.semester|sem_label or '—' }}</dd>
                     <dt>Admission date</dt><dd>{{ record.admission_date or '—' }}</dd>
                     <dt>Category</dt><dd>{{ record.category or '—' }}</dd>
                     <dt>Application date</dt>
                     <dd>{{ (record.submitted_at or record.created_at).strftime('%d %b %Y, %H:%M') if record.created_at else '—' }}</dd>
                     <dt>Application status</dt>
                     <dd><span class="badge status-{{ record.status|lower|replace(' ', '-') }}">{{ status_labels.get(record.status, record.status) }}</span></dd>
-                    {% if record.remarks %}<dt>Remarks</dt><dd>{{ record.remarks }}</dd>{% endif %}
+                    {% if record.remarks %}<dt>{{ 'Rejection reason' if record.status == 'Rejected' else 'Remarks' }}</dt><dd>{{ record.remarks }}</dd>{% endif %}
+                    {% if record.teacher_approved_by %}
+                    <dt>Approved by teacher</dt><dd>{{ record.teacher_approved_by.username }}{% if record.teacher_approved_at %} · {{ record.teacher_approved_at.strftime('%d %b %Y, %H:%M') }}{% endif %}</dd>
+                    {% endif %}
+                    {% if record.reviewed_by %}
+                    <dt>Last reviewed by</dt><dd>{{ record.reviewed_by.username }}{% if record.reviewed_at %} · {{ record.reviewed_at.strftime('%d %b %Y, %H:%M') }}{% endif %}</dd>
+                    {% endif %}
                     {% if record.status == 'Approved' %}
                     <dt>Approved by</dt><dd>{{ record.approved_by.username if record.approved_by else '—' }}</dd>
                     <dt>Approval date</dt><dd>{{ record.approved_at.strftime('%d %b %Y, %H:%M') if record.approved_at else '—' }}</dd>
@@ -65,25 +71,26 @@
             </article>
         </section>
         <section class="card admin-card">
-            <h3>Admission, Fees &amp; Activities</h3>
+            <h3>Admission, Fees, Scholarship &amp; Activities</h3>
             <dl class="detail-list">
                 <dt>Fees paid</dt><dd>{{ record.fees_paid or '—' }}</dd>
                 <dt>Installment</dt><dd>{{ record.installment or '—' }}</dd>
                 <dt>Balance</dt><dd>{{ record.balance or '—' }}</dd>
-                <dt>Scholarship</dt><dd>{{ record.scholarship_type or '—' }}</dd>
                 <dt>Scholarship applied</dt><dd>{{ record.scholarship_applied or '—' }}</dd>
+                <dt>Scholarship scheme</dt><dd>{{ record.scholarship_type or '—' }}</dd>
+                <dt>Scheme department</dt><dd>{{ record.scholarship_department or '—' }}</dd>
                 <dt>Last year dues</dt><dd>{{ record.last_year_dues or '—' }}</dd>
                 <dt>Previous college</dt><dd>{{ record.previous_college or '—' }}</dd>
                 <dt>Previous college at this institution</dt><dd>{{ record.spascsc_previous or '—' }}</dd>
-                <dt>Previous result</dt><dd>{{ record.pass_status or '—' }}</dd>
+                <dt>Previous semester result</dt><dd>{{ record.pass_status|previous_result or '—' }}</dd>
                 <dt>ATKT</dt><dd>{{ record.atkt or '—' }}</dd>
                 <dt>Failed papers</dt><dd>{{ record.failed_papers or '—' }}</dd>
                 <dt>Percentage</dt><dd>{{ record.percentage or '—' }}</dd>
                 <dt>CGPA / SGPA</dt><dd>{{ record.cgpa_sgpa or '—' }}</dd>
-                <dt>Hostel</dt><dd>{{ record.hostel_type or '—' }}</dd>
+                <dt>Hostel / Residence</dt><dd>{{ record.hostel_type or '—' }}</dd>
                 <dt>Hostel / Room</dt><dd>{{ record.hostel_name_room or '—' }}</dd>
                 <dt>Rector / Manager</dt><dd>{{ record.rector_manager or '—' }}</dd>
-                <dt>Activities</dt><dd>{{ record.activities or '—' }}</dd>
+                <dt>NSS / NCC / Earn &amp; Learn / Clubs</dt><dd>{{ record.activities or '—' }}</dd>
             </dl>
         </section>
         <section class="card admin-card">
@@ -111,28 +118,39 @@
             <h3>Application Decision</h3>
             <div class="admin-actions">
                 <form method="post" data-confirm="Approve this SAC application?"
-                    action="{{ url_for('teacher_action', sac_id=record.id, action='approve') }}">
+                    action="{{ url_for('teacher_action', sac_id=record.id, action='approve') }}">{{ csrf_field() }}
                     <button class="mini-btn" type="submit">Approve</button>
                 </form>
                 <form method="post" data-confirm="Reject this SAC application?"
-                    action="{{ url_for('teacher_action', sac_id=record.id, action='reject') }}">
+                    action="{{ url_for('teacher_action', sac_id=record.id, action='reject') }}">{{ csrf_field() }}
                     <input name="remarks" placeholder="Rejection reason" aria-label="Rejection reason" required>
                     <button class="mini-btn danger" type="submit">Reject</button>
                 </form>
-                <form method="post" action="{{ url_for('teacher_action', sac_id=record.id, action='correction') }}">
+                <form method="post" action="{{ url_for('teacher_action', sac_id=record.id, action='correction') }}">{{ csrf_field() }}
                     <input name="remarks" placeholder="Correction note" aria-label="Correction note" required>
                     <button class="mini-btn" type="submit">Request correction</button>
                 </form>
             </div>
         </section>
         {% endif %}
-        {% if logged_user.role == 'admin' and record.status == 'Teacher Approved' %}
+        {% if logged_user.role == 'admin' and record.status in ['Teacher Approved', 'Submitted', 'Under Verification', 'Correction Required'] %}
         <section class="card admin-card">
-            <h3>Final Admin Approval</h3>
-            <form method="post" data-confirm="Give final approval to this SAC card?"
-                action="{{ url_for('admin_action', sac_id=record.id, action='approve') }}">
-                <button class="mini-btn" type="submit">Approve and Issue Final Card</button>
-            </form>
+            <h3>{{ 'Final Admin Approval' if record.status == 'Teacher Approved' else 'Admin Decision' }}</h3>
+            <div class="admin-actions">
+                {% if record.status == 'Teacher Approved' %}
+                <form method="post" data-confirm="Give final approval to this SAC card?"
+                    action="{{ url_for('admin_action', sac_id=record.id, action='approve') }}">{{ csrf_field() }}
+                    <button class="mini-btn" type="submit">Approve and Issue Final Card</button>
+                </form>
+                {% else %}
+                <p class="muted">Waiting for the class teacher's approval. You can still reject it with a reason.</p>
+                {% endif %}
+                <form method="post" data-confirm="Reject this SAC application?"
+                    action="{{ url_for('admin_action', sac_id=record.id, action='reject') }}">{{ csrf_field() }}
+                    <input name="remarks" placeholder="Rejection reason" aria-label="Rejection reason" maxlength="1000" required>
+                    <button class="mini-btn danger" type="submit">Reject</button>
+                </form>
+            </div>
         </section>
         {% endif %}
     </div>

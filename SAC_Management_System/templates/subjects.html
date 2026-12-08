@@ -3,7 +3,7 @@
 <section class="form-card">
     <div class="page-heading">
         <div>
-            <span class="eyebrow">{{ record.academic_year }} · {{ record.semester }}</span>
+            <span class="eyebrow">{{ record.academic_year }} · {{ record.semester|sem_label }}</span>
             <h2>Subjects Offered</h2>
             <p>Enter subjects from your approved semester basket (V1–V6).</p>
         </div>
@@ -14,7 +14,7 @@
         <span>The official SPPU subject list for {{ student.class_name or 'your class' }} {{ record.semester }} has not been verified by the college yet. Enter your subjects exactly as given by the college office. Once the syllabus is published, subjects will appear here automatically.</span>
     </div>
     {% endif %}
-    <form method="post">
+    <form method="post">{{ csrf_field() }}
         <div class="table-wrap">
             <table class="subject-table">
                 <thead>

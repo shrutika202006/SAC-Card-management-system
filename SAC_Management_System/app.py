@@ -1,5 +1,6 @@
 import io
 import math
+from html import escape as html_escape
 import os
 import smtplib
 import ssl
@@ -24,6 +25,7 @@ from flask import (
     Response,
 )
 from flask_sqlalchemy import SQLAlchemy
+from markupsafe import Markup
 from sqlalchemy import Index, inspect, or_, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from dotenv import load_dotenv
@@ -201,7 +203,7 @@ db = SQLAlchemy(app)
 
 TRUST_NAME = "Agricultural Development Trust's"
 COLLEGE = "Sharadabai Pawar Mahila Arts, Commerce and Science College"
-ADDRESS = "Shardanager, Malegaon Bk., Baramati, Pune, Maharashtra"
+ADDRESS = "Shardanagar, Malegaon Bk., Baramati, Pune, Maharashtra"
 
 VERTICALS = {
     "V1": "Major",
@@ -223,6 +225,22 @@ SEMESTERS = (
     "Semester VIII",
 )
 SAC_CARD_CREATION_SEMESTERS = SEMESTERS[:6]
+# Each year of study has two university semesters. Students see "Semester 1 / 2"
+# of their year; the database always stores the actual university semester.
+CLASS_SEMESTERS = {0: ("Semester I", "Semester II"), 1: ("Semester III", "Semester IV"),
+                   2: ("Semester V", "Semester VI"), 3: ("Semester VII", "Semester VIII")}
+YEAR_LABELS = {0: "FY", 1: "SY", 2: "TY", 3: "Fourth Year"}
+
+PREVIOUS_RESULT_OPTIONS = ("Pass", "Fail", "ATKT", "Not Applicable")
+# Older cards answered "Previous year result: Pass?" with Yes / No. They are kept as saved.
+LEGACY_RESULT_LABELS = {"Yes": "Pass", "No": "Not passed"}
+HOSTEL_OPTIONS = ("Up Down", "ADT Hostel", "Private Hostel")
+ACTIVITY_OTHER = "Other"
+ACTIVITY_NONE = "None / Not Applicable"
+ACTIVITY_OPTIONS = ("NSS", "NCC", "Earn & Learn", "College Clubs", ACTIVITY_OTHER, ACTIVITY_NONE)
+ACTIVITY_OTHER_PREFIX = "Other: "
+SCHOLARSHIP_NOT_APPLICABLE = "Not Applicable"
+SCHOLARSHIP_OTHER_PREFIX = "Other: "
 
 CATEGORIES = (
     "Open / General",
@@ -289,6 +307,23 @@ APPLICATION_FILTERS = {
     "rejected": ("Rejected",),
     "archived": (),
 }
+# For a class teacher, "approved" includes cards they approved that await the admin's
+# final approval, and "pending" means cards waiting for the teacher's own decision.
+TEACHER_STATUS_FILTERS = {
+    "pending": ("Submitted", "Under Verification"),
+    "approved": ("Teacher Approved", "Approved"),
+    "rejected": ("Rejected",),
+    "correction": ("Correction Required",),
+    "draft": ("Draft",),
+}
+
+
+def status_filter_values(staff, key):
+    if staff is not None and getattr(staff, "role", None) == "teacher" and key in TEACHER_STATUS_FILTERS:
+        return TEACHER_STATUS_FILTERS[key]
+    return APPLICATION_FILTERS.get(key, ())
+
+
 STUDENT_DELETION_REASONS = (
     "Dummy / Fake Registration",
     "Duplicate Student Profile",
@@ -368,13 +403,14 @@ ACADEMIC_FIELDS = (
     "sgpa",
     "cgpa",
     "grade",
-    "division",
     "course_name",
     "hostel_type",
     "hostel_name_room",
     "rector_manager",
     "activities",
 )
+# Saved from separate form controls (dropdown + "Other" text) instead of a plain input.
+ACADEMIC_COMPUTED_FIELDS = ("scholarship_type", "activities")
 ACADEMIC_REQUIRED_FIELDS = (
     "admission_date",
     "category",
@@ -384,6 +420,7 @@ ACADEMIC_REQUIRED_FIELDS = (
     "spascsc_previous",
     "pass_status",
     "atkt",
+    "hostel_type",
 )
 ACADEMIC_MAX_LENGTHS = {
     "admission_date": 30,
@@ -396,7 +433,7 @@ ACADEMIC_MAX_LENGTHS = {
     "last_year_dues": 100,
     "previous_college": 200,
     "spascsc_previous": 10,
-    "pass_status": 10,
+    "pass_status": 30,
     "atkt": 10,
     "failed_papers": 20,
     "percentage": 20,
@@ -404,7 +441,6 @@ ACADEMIC_MAX_LENGTHS = {
     "sgpa": 30,
     "cgpa": 30,
     "grade": 30,
-    "division": 30,
     "course_name": 100,
     "hostel_type": 100,
     "hostel_name_room": 200,
@@ -427,6 +463,7 @@ class User(db.Model):
     assigned_academic_year = db.Column(db.String(20), nullable=True)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
     must_change_password = db.Column(db.Boolean, nullable=False, default=False)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
     student = db.relationship(
         "Student",
@@ -467,6 +504,8 @@ class Student(db.Model):
     date_of_birth = db.Column(db.String(30), default="")
     gender = db.Column(db.String(20), default="")
     photo_filename = db.Column(db.String(255), nullable=True)
+    # Semester of the student's latest SAC card (actual university semester, e.g. "Semester III").
+    current_semester = db.Column(db.String(30), nullable=True)
     is_deleted = db.Column(db.Boolean, nullable=False, default=False)
     deleted_at = db.Column(db.DateTime(timezone=True), nullable=True)
     deleted_by_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
@@ -522,7 +561,8 @@ class SACRecord(db.Model):
     last_year_dues = db.Column(db.String(100), default="")
     previous_college = db.Column(db.String(200), default="")
     spascsc_previous = db.Column(db.String(10), default="No")
-    pass_status = db.Column(db.String(10), default="")
+    # "Previous Semester Result": Pass / Fail / ATKT / Not Applicable (older cards: Yes / No).
+    pass_status = db.Column(db.String(30), default="")
     atkt = db.Column(db.String(10), default="No")
     failed_papers = db.Column(db.String(20), default="")
     percentage = db.Column(db.String(20), default="")
@@ -530,6 +570,7 @@ class SACRecord(db.Model):
     sgpa = db.Column(db.String(30), default="")
     cgpa = db.Column(db.String(30), default="")
     grade = db.Column(db.String(30), default="")
+    # No longer collected on the form; kept so older cards' data is preserved.
     division = db.Column(db.String(30), default="")
     course_name = db.Column(db.String(100), default="")
     hostel_type = db.Column(db.String(100), default="")
@@ -551,8 +592,18 @@ class SACRecord(db.Model):
     archived_at = db.Column(db.DateTime(timezone=True), nullable=True)
     archived_by_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    # Faculty and class the card was created for (a snapshot; the profile may change later).
+    faculty = db.Column(db.String(100), nullable=True)
+    class_name = db.Column(db.String(100), nullable=True)
+    # Selected MahaDBT scheme; scholarship_type keeps the scheme name as it was when saved.
+    scholarship_scheme_id = db.Column(db.Integer, db.ForeignKey("scholarship_scheme.id"), nullable=True)
+    scholarship_department = db.Column(db.String(150), nullable=True)
+    reviewed_by_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
+    reviewed_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    rejection_reason = db.Column(db.Text, nullable=True)
 
     approved_by = db.relationship("User", foreign_keys=[approved_by_id])
+    reviewed_by = db.relationship("User", foreign_keys=[reviewed_by_id])
     archived_by = db.relationship("User", foreign_keys=[archived_by_id])
     teacher_approved_by = db.relationship("User", foreign_keys=[teacher_approved_by_id])
     rejected_by = db.relationship("User", foreign_keys=[rejected_by_id])
@@ -602,6 +653,57 @@ class Subject(db.Model):
     basket_title = db.Column(db.String(150), default="")
     course_code = db.Column(db.String(60), default="")
     credits = db.Column(db.String(20), default="")
+
+
+class ClassSubject(db.Model):
+    """A subject a class teacher (or admin) set for one faculty, class and semester.
+
+    Students of that class get these subjects automatically on their SAC card.
+    The card stores its own copy, so later edits never change submitted cards.
+    """
+    id = db.Column(db.Integer, primary_key=True)
+    faculty = db.Column(db.String(100), nullable=False)
+    class_name = db.Column(db.String(100), nullable=False)
+    semester = db.Column(db.String(30), nullable=False)
+    subject_name = db.Column(db.String(200), nullable=False)
+    course_code = db.Column(db.String(60), nullable=False, default="")
+    credits = db.Column(db.String(20), nullable=False, default="")
+    sort_order = db.Column(db.Integer, nullable=False, default=0)
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
+    created_by_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
+    updated_by_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    updated_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+    created_by = db.relationship("User", foreign_keys=[created_by_id])
+
+    __table_args__ = (
+        db.UniqueConstraint(
+            "faculty", "class_name", "semester", "subject_name",
+            name="uq_class_subject_name",
+        ),
+        db.Index("ix_class_subject_class", "faculty", "class_name", "semester"),
+    )
+
+
+class ScholarshipScheme(db.Model):
+    """MahaDBT scholarship catalogue shown as a category-wise dropdown."""
+    id = db.Column(db.Integer, primary_key=True)
+    scheme_name = db.Column(db.String(150), nullable=False)
+    department = db.Column(db.String(150), nullable=False, default="")
+    # Comma-separated category keys (OPEN, EWS, SC, ST, VJNT, OBC, SBC, SEBC, OTHER) or ALL.
+    eligible_categories = db.Column(db.Text, nullable=False, default="ALL")
+    description = db.Column(db.Text, nullable=False, default="")
+    # Blank means every academic year; otherwise e.g. "2026-27".
+    academic_year = db.Column(db.String(20), nullable=False, default="")
+    sort_order = db.Column(db.Integer, nullable=False, default=0)
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    updated_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        db.UniqueConstraint("scheme_name", "department", name="uq_scholarship_scheme_name"),
+    )
 
 
 class StoredFile(db.Model):
@@ -711,6 +813,7 @@ class StudentSubject(db.Model):
     marks_obtained = db.Column(db.String(20), default="")
     maximum_marks = db.Column(db.String(20), default="")
     catalog_subject_id = db.Column(db.Integer, nullable=True)
+    class_subject_id = db.Column(db.Integer, nullable=True)
     subject_type = db.Column(db.String(20), default="")
     grade = db.Column(db.String(30), default="")
     result = db.Column(db.String(30), default="")
@@ -799,6 +902,237 @@ def academic_form_values(record):
     }
 
 
+def record_academic_errors(record):
+    """Completion check for a saved card (older Yes / No result answers stay valid)."""
+    return validate_academic_values(
+        academic_form_values(record), record.category, record.pass_status
+    )
+
+
+# --------------------------------------------------
+# Semesters, activities, hostel and scholarship helpers
+# --------------------------------------------------
+
+def class_semesters(class_name):
+    """The two university semesters of a class's year of study (FY -> I, II)."""
+    return CLASS_SEMESTERS.get(class_year_index(class_name), ())
+
+
+def semester_position(semester):
+    """1 or 2: the place of a university semester within its year of study."""
+    if semester in SEMESTERS:
+        return SEMESTERS.index(semester) % 2 + 1
+    return None
+
+
+@app.template_filter("sem_label")
+def semester_label(semester):
+    """'Semester III' -> 'Semester 1 (Sem III)'; unknown values are shown unchanged."""
+    position = semester_position(semester)
+    if not position:
+        return semester or ""
+    return f"Semester {position} (Sem {semester.split()[-1]})"
+
+
+@app.template_filter("class_sems")
+def class_semesters_filter(class_name):
+    return class_semesters(class_name)
+
+
+def class_semester_map():
+    """Class name -> [[value, label], ...] used by the semester dropdowns."""
+    return {
+        class_name: [[semester, semester_label(semester)] for semester in class_semesters(class_name)]
+        for class_names in FACULTY_CLASSES.values()
+        for class_name in class_names
+    }
+
+
+@app.template_filter("previous_result")
+def previous_result_label(value):
+    value = (value or "").strip()
+    return LEGACY_RESULT_LABELS.get(value, value)
+
+
+def parse_activities(stored):
+    """Split a saved activities value into (selected options, other text)."""
+    stored = (stored or "").strip()
+    if not stored:
+        return [], ""
+    selected, other_parts = [], []
+    other_index = stored.find(ACTIVITY_OTHER_PREFIX)
+    head = stored[:other_index] if other_index >= 0 else stored
+    other_text = stored[other_index + len(ACTIVITY_OTHER_PREFIX):].strip() if other_index >= 0 else ""
+    for part in (item.strip() for item in head.split(",")):
+        if not part:
+            continue
+        if part in ACTIVITY_OPTIONS and part != ACTIVITY_OTHER:
+            selected.append(part)
+        else:
+            other_parts.append(part)  # free text typed on older cards
+    if other_parts:
+        other_text = ", ".join(other_parts + ([other_text] if other_text else []))
+    if other_text:
+        selected.append(ACTIVITY_OTHER)
+    return selected, other_text
+
+
+def build_activities(selected, other_text):
+    """Return (stored value, error) for the NSS / NCC / Earn & Learn / Clubs choices."""
+    chosen = [option for option in ACTIVITY_OPTIONS if option in set(selected)]
+    other_text = re.sub(r"\s+", " ", other_text or "").strip()
+    if ACTIVITY_NONE in chosen and len(chosen) > 1:
+        return "", "None / Not Applicable cannot be combined with other activities."
+    if ACTIVITY_OTHER in chosen:
+        if not other_text:
+            return "", "Enter the other activity name."
+        if len(other_text) > 200:
+            return "", "Please use no more than 200 characters for the other activity."
+    parts = [option for option in chosen if option != ACTIVITY_OTHER]
+    if ACTIVITY_OTHER in chosen:
+        parts.append(f"{ACTIVITY_OTHER_PREFIX}{other_text}")
+    return ", ".join(parts), None
+
+
+SCHEME_CATEGORY_KEYS = ("OPEN", "EWS", "SC", "ST", "VJNT", "OBC", "SBC", "SEBC", "OTHER")
+SCHEME_CATEGORY_LABELS = {
+    "ALL": "All categories", "OPEN": "Open / General", "EWS": "EWS", "SC": "SC", "ST": "ST",
+    "VJNT": "VJ / NT", "OBC": "OBC", "SBC": "SBC", "SEBC": "SEBC", "OTHER": "Other",
+}
+CATEGORY_SCHEME_KEY = {
+    "Open / General": "OPEN",
+    "Economically Weaker Section (EWS)": "EWS",
+    "Scheduled Caste (SC)": "SC",
+    "Scheduled Tribe (ST)": "ST",
+    "Vimukta Jati (VJ-A)": "VJNT",
+    "Nomadic Tribe (NT-B)": "VJNT",
+    "Nomadic Tribe (NT-C)": "VJNT",
+    "Nomadic Tribe (NT-D)": "VJNT",
+    "Other Backward Class (OBC)": "OBC",
+    "Special Backward Class (SBC)": "SBC",
+    "Socially and Educationally Backward Class (SEBC)": "SEBC",
+    "Other": "OTHER",
+}
+SCHOLARSHIP_ELIGIBILITY_NOTE = (
+    "Schemes are listed by category only as a guide. Final eligibility (caste, family income, "
+    "course, gender, disability and other scheme rules) is decided by MahaDBT as per its "
+    "official rules: https://mahadbt.maharashtra.gov.in/"
+)
+
+
+def scheme_category_keys(scheme):
+    return {
+        key.strip().upper()
+        for key in (scheme.eligible_categories or "").split(",")
+        if key.strip()
+    }
+
+
+def scheme_available_for(scheme, category, academic_year=None):
+    """Category-wise filter used by the dropdown (MahaDBT checks full eligibility)."""
+    if not scheme.is_active:
+        return False
+    if scheme.academic_year and academic_year and scheme.academic_year != academic_year:
+        return False
+    keys = scheme_category_keys(scheme)
+    if "ALL" in keys:
+        return True
+    return CATEGORY_SCHEME_KEY.get(category) in keys
+
+
+def scholarship_form_state(record):
+    """(dropdown value, other text) for a saved card."""
+    if record.scholarship_scheme_id:
+        return str(record.scholarship_scheme_id), ""
+    saved = (record.scholarship_type or "").strip()
+    if not saved:
+        return ("na" if record.scholarship_applied == "No" else ""), ""
+    if saved == SCHOLARSHIP_NOT_APPLICABLE:
+        return "na", ""
+    if saved.startswith(SCHOLARSHIP_OTHER_PREFIX):
+        return "other", saved[len(SCHOLARSHIP_OTHER_PREFIX):]
+    return "legacy", ""
+
+
+def parse_scholarship_choice(form, values, record):
+    """Resolve the scholarship dropdown into stored values. Returns (stored, error)."""
+    choice = (form.get("scholarship_scheme") or "").strip()
+    other_text = re.sub(r"\s+", " ", form.get("scholarship_other") or "").strip()
+    stored = {"scholarship_scheme_id": None, "scholarship_department": None, "scholarship_type": ""}
+    if values.get("scholarship_applied") == "No":
+        stored["scholarship_type"] = SCHOLARSHIP_NOT_APPLICABLE
+        return stored, None
+    if choice in {"", "na"}:
+        stored["scholarship_type"] = SCHOLARSHIP_NOT_APPLICABLE if choice == "na" else ""
+        return stored, None  # "applied = Yes" without a scheme is reported by validation
+    if choice == "other":
+        if not other_text:
+            return stored, "Enter the scholarship name when you choose Other."
+        if len(other_text) > 120:
+            return stored, "Please use no more than 120 characters for the scholarship name."
+        stored["scholarship_type"] = f"{SCHOLARSHIP_OTHER_PREFIX}{other_text}"
+        return stored, None
+    if choice == "legacy":
+        saved = (record.scholarship_type or "").strip()
+        if record.scholarship_scheme_id or not saved:
+            return stored, "Choose a scholarship from the list."
+        stored["scholarship_type"] = saved
+        return stored, None
+    scheme = db.session.get(ScholarshipScheme, int(choice)) if choice.isdigit() else None
+    if not scheme:
+        return stored, "Choose a scholarship from the list."
+    keeps_saved_scheme = scheme.id == record.scholarship_scheme_id and scheme.is_active
+    if not keeps_saved_scheme and not scheme_available_for(
+        scheme, values.get("category"), record.academic_year
+    ):
+        return stored, "This scholarship is not listed for the selected category."
+    stored.update(
+        scholarship_scheme_id=scheme.id,
+        scholarship_department=scheme.department,
+        scholarship_type=scheme.scheme_name,
+    )
+    return stored, None
+
+
+def scholarship_dropdown_groups(academic_year=None):
+    """Active schemes grouped by department for the dropdown, in catalogue order."""
+    groups = {}
+    for scheme in ScholarshipScheme.query.filter_by(is_active=True).order_by(
+        ScholarshipScheme.sort_order, ScholarshipScheme.id
+    ):
+        if scheme.academic_year and academic_year and scheme.academic_year != academic_year:
+            continue
+        groups.setdefault(scheme.department or "Other schemes", []).append(scheme)
+    return list(groups.items())
+
+
+def parse_academic_form(form, record):
+    """Read the Academic & SAC form. Returns (values to store, extra stored values, errors)."""
+    values = {
+        field: (form.get(field) or "").strip()
+        for field in ACADEMIC_FIELDS
+        if field not in ACADEMIC_COMPUTED_FIELDS
+    }
+    values["conversion_type"] = (form.get("conversion_type") or "").strip()
+    errors = {}
+    scholarship, scholarship_error = parse_scholarship_choice(form, values, record)
+    values["scholarship_type"] = scholarship["scholarship_type"]
+    activities, activities_error = build_activities(
+        form.getlist("activities"), form.get("activities_other")
+    )
+    values["activities"] = activities
+    errors.update(validate_academic_values(values, record.category, record.pass_status))
+    if scholarship_error:
+        errors["scholarship_scheme"] = scholarship_error
+    if activities_error:
+        errors["activities"] = activities_error
+    extra = {
+        "scholarship_scheme_id": scholarship["scholarship_scheme_id"],
+        "scholarship_department": scholarship["scholarship_department"],
+    }
+    return values, extra, errors
+
+
 def sppu_grade_to_percentage(value):
     """Convert SPPU CGPA/SGPA using: percentage = (grade - 0.75) x 10."""
     grade = float(value)
@@ -807,7 +1141,7 @@ def sppu_grade_to_percentage(value):
     return round(max(0.0, min(100.0, (grade - 0.75) * 10)), 2)
 
 
-def validate_academic_values(values, current_category=None):
+def validate_academic_values(values, current_category=None, current_pass_status=None):
     errors = {}
     for field, max_length in ACADEMIC_MAX_LENGTHS.items():
         if len((values.get(field) or "").strip()) > max_length:
@@ -824,17 +1158,26 @@ def validate_academic_values(values, current_category=None):
     for field in (
         "scholarship_applied",
         "spascsc_previous",
-        "pass_status",
         "atkt",
     ):
         value = (values.get(field) or "").strip()
         if value and value not in {"Yes", "No"}:
             errors[field] = "कृपया योग्य माहिती निवडा."
 
-    if values.get("scholarship_applied") == "Yes" and not (
+    pass_status = (values.get("pass_status") or "").strip()
+    if pass_status and pass_status not in PREVIOUS_RESULT_OPTIONS and not (
+        pass_status in LEGACY_RESULT_LABELS and pass_status == current_pass_status
+    ):
+        errors["pass_status"] = "Choose the previous semester result: Pass, Fail, ATKT or Not Applicable."
+
+    hostel_type = (values.get("hostel_type") or "").strip()
+    if hostel_type and hostel_type not in HOSTEL_OPTIONS:
+        errors["hostel_type"] = "Choose Up Down, ADT Hostel or Private Hostel."
+
+    if values.get("scholarship_applied") == "Yes" and (
         values.get("scholarship_type") or ""
-    ).strip():
-        errors["scholarship_type"] = "Enter the scholarship name or type."
+    ).strip() in {"", SCHOLARSHIP_NOT_APPLICABLE}:
+        errors["scholarship_scheme"] = "Choose the scholarship scheme you applied for."
     if values.get("atkt") == "Yes" and not (values.get("failed_papers") or "").strip():
         errors["failed_papers"] = "Enter the number of failed papers."
     conversion_type = (values.get("conversion_type") or "").strip().lower()
@@ -946,6 +1289,8 @@ def common_context():
         "today": datetime.now(),
         "demo_mode": DEMO_MODE,
         "pending_password_requests": pending_password_request_count(),
+        "csrf_field": csrf_field,
+        "csrf_token": csrf_token,
     }
 
 
@@ -1178,6 +1523,113 @@ def staff_assignment_filter(query, user, student_model=Student):
         db.func.lower(student_model.faculty) == faculty.lower(),
         db.func.lower(student_model.class_name) == class_name.lower(),
     )
+
+
+# --------------------------------------------------
+# Faculty-wise and year-wise class teacher accounts
+# --------------------------------------------------
+
+def class_teacher_username(class_name):
+    """FYBCS -> fybcssac, TYBSc -> tybscsac, FY Home Science -> fyhomesciencesac."""
+    return re.sub(r"[^a-z0-9]", "", class_name.lower()) + "sac"
+
+
+def class_teacher_initial_password(class_name):
+    """Initial password, e.g. fybcssac123. Teachers must change it at first login."""
+    return class_teacher_username(class_name) + "123"
+
+
+CLASS_TEACHER_ACCOUNTS = tuple(
+    (faculty, class_name, class_teacher_username(class_name))
+    for faculty, class_names in FACULTY_CLASSES.items()
+    for class_name in class_names
+)
+
+
+def ensure_class_teacher_accounts():
+    """Create the missing class teacher logins (one per faculty and year).
+
+    Existing accounts are never changed: their passwords, status and data stay as they are.
+    Returns the usernames that were created.
+    """
+    usernames = [username for _, _, username in CLASS_TEACHER_ACCOUNTS]
+    existing = {
+        user.username: user
+        for user in User.query.filter(User.username.in_(usernames)).all()
+    }
+    created = []
+    now = datetime.now(timezone.utc)
+    for faculty, class_name, username in CLASS_TEACHER_ACCOUNTS:
+        account = existing.get(username)
+        if account:
+            if account.role != "teacher":
+                app.logger.warning("Class teacher login %s skipped: the username belongs to a %s account.", username, account.role)
+            continue
+        db.session.add(User(
+            username=username,
+            password_hash=generate_password_hash(class_teacher_initial_password(class_name)),
+            role="teacher",
+            assigned_faculty=faculty,
+            assigned_class_name=class_name,
+            assigned_academic_year=None,
+            is_active=True,
+            must_change_password=True,
+            created_at=now,
+        ))
+        created.append(username)
+    if created:
+        try:
+            db.session.commit()
+        except IntegrityError:
+            # Another server instance created them at the same moment.
+            db.session.rollback()
+            return []
+    return created
+
+
+def staff_can_manage_class(user, faculty, class_name):
+    """Whether this staff member may manage the given faculty and class (subjects, students)."""
+    if not is_teacher(user):
+        return False
+    if staff_sees_all_classes(user):
+        return True
+    return (
+        (user.assigned_faculty or "").strip().lower() == (faculty or "").strip().lower()
+        and (user.assigned_class_name or "").strip().lower() == (class_name or "").strip().lower()
+        and bool((user.assigned_class_name or "").strip())
+    )
+
+
+# --------------------------------------------------
+# CSRF protection for every form that changes data
+# --------------------------------------------------
+
+CSRF_SESSION_KEY = "_csrf_token"
+app.config.setdefault("CSRF_ENABLED", True)
+
+
+def csrf_token():
+    token = session.get(CSRF_SESSION_KEY)
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session[CSRF_SESSION_KEY] = token
+    return token
+
+
+def csrf_field():
+    return Markup(f'<input type="hidden" name="csrf_token" value="{csrf_token()}">')
+
+
+@app.before_request
+def csrf_protect():
+    if request.method not in {"POST", "PUT", "PATCH", "DELETE"} or not app.config.get("CSRF_ENABLED", True):
+        return None
+    sent = request.form.get("csrf_token") or request.headers.get("X-CSRF-Token") or ""
+    expected = session.get(CSRF_SESSION_KEY) or ""
+    if not expected or not secrets.compare_digest(sent, expected):
+        flash("Your session expired or the form was out of date. Please try again.", "error")
+        return redirect(request.referrer or url_for("home")), 303
+    return None
 
 
 @app.before_request
@@ -2223,8 +2675,9 @@ def new_sac():
             field_errors["academic_year"] = "Academic year must be 20 characters or fewer."
         elif form_values["academic_year"] not in academic_year_options:
             field_errors["academic_year"] = "Please choose an available academic year."
-        if form_values["semester"] not in SAC_CARD_CREATION_SEMESTERS:
-            field_errors["semester"] = "Please choose a semester from I to VI."
+        if form_values["semester"] not in class_semesters(form_values["class_name"]):
+            allowed = " or ".join(semester_label(item) for item in class_semesters(form_values["class_name"]))
+            field_errors["semester"] = f"For {form_values['class_name']}, choose {allowed}."
         if form_values["faculty"] not in FACULTIES:
             field_errors["faculty"] = "Please choose a valid faculty."
         if form_values["class_name"] not in FACULTY_CLASSES.get(form_values["faculty"], ()):
@@ -2234,7 +2687,7 @@ def new_sac():
                 "new_sac.html",
                 form_values=form_values,
                 field_errors=field_errors,
-                semesters=SAC_CARD_CREATION_SEMESTERS,
+                class_semester_options=class_semester_map(),
                 faculties=FACULTIES,
                 academic_year_options=academic_year_options,
             )
@@ -2264,12 +2717,20 @@ def new_sac():
             academic_year=form_values["academic_year"],
             semester=form_values["semester"],
             course_name=form_values["faculty"],
+            faculty=form_values["faculty"],
+            class_name=form_values["class_name"],
             student_photo=student_photo_filename(user.student),
         )
         user.student.faculty = form_values["faculty"]
         user.student.class_name = form_values["class_name"]
+        user.student.current_semester = form_values["semester"]
 
         db.session.add(record)
+        db.session.flush()
+        # Subjects the class teacher set for this class and semester are copied automatically.
+        copy_class_subjects(record, active_class_subjects(
+            form_values["faculty"], form_values["class_name"], form_values["semester"]
+        ))
         try:
             db.session.commit()
         except IntegrityError:
@@ -2317,12 +2778,12 @@ def new_sac():
         "new_sac.html",
         form_values={
             "academic_year": current_academic_year(),
-            "semester": SAC_CARD_CREATION_SEMESTERS[0],
+            "semester": (class_semesters(user.student.class_name) or ("",))[0],
             "faculty": user.student.faculty,
             "class_name": user.student.class_name,
         },
         field_errors={},
-        semesters=SAC_CARD_CREATION_SEMESTERS,
+        class_semester_options=class_semester_map(),
         faculties=FACULTIES,
         academic_year_options=academic_year_options,
     )
@@ -2345,14 +2806,7 @@ def edit_sac(sac_id):
         return redirect(url_for("profile"))
 
     if request.method == "POST":
-        form_values = {
-            field: request.form.get(field, "").strip()
-            for field in ACADEMIC_FIELDS
-        }
-        form_values["conversion_type"] = request.form.get(
-            "conversion_type", ""
-        ).strip()
-        field_errors = validate_academic_values(form_values, record.category)
+        form_values, scholarship_values, field_errors = parse_academic_form(request.form, record)
         uploads = {}
         try:
             for field in IMAGE_COLUMNS.values():
@@ -2364,15 +2818,12 @@ def edit_sac(sac_id):
             field_errors["student_signature"] = str(error)
 
         if field_errors:
-            return render_template(
-                "academic.html",
-                record=record,
-                form_values=form_values,
-                field_errors=field_errors,
-            )
+            return render_academic_form(record, form_values, field_errors, request.form)
 
         for field in ACADEMIC_FIELDS:
             setattr(record, field, form_values[field])
+        for field, value in scholarship_values.items():
+            setattr(record, field, value)
 
         old_images = []
         new_images = []
@@ -2414,12 +2865,40 @@ def edit_sac(sac_id):
     form_values = academic_form_values(record)
     field_errors = {}
     if request.args.get("complete") == "1":
-        field_errors = validate_academic_values(form_values, record.category)
+        field_errors = record_academic_errors(record)
+    return render_academic_form(record, form_values, field_errors)
+
+
+def render_academic_form(record, form_values, field_errors, submitted=None):
+    """Academic & SAC form with the category-wise scholarship and activity choices."""
+    if submitted is not None:
+        scholarship_choice = (submitted.get("scholarship_scheme") or "").strip()
+        scholarship_other = (submitted.get("scholarship_other") or "").strip()
+        activity_selected = submitted.getlist("activities")
+        activity_other = (submitted.get("activities_other") or "").strip()
+    else:
+        scholarship_choice, scholarship_other = scholarship_form_state(record)
+        activity_selected, activity_other = parse_activities(record.activities)
+    pass_status = form_values.get("pass_status", record.pass_status or "")
+    if submitted is None and pass_status == "Yes":
+        pass_status = "Pass"  # older "Pass? Yes" answer shown as Pass
     return render_template(
         "academic.html",
         record=record,
         form_values=form_values,
         field_errors=field_errors,
+        scholarship_groups=scholarship_dropdown_groups(record.academic_year),
+        scholarship_choice=scholarship_choice,
+        scholarship_other=scholarship_other,
+        scholarship_note=SCHOLARSHIP_ELIGIBILITY_NOTE,
+        category_scheme_keys=CATEGORY_SCHEME_KEY,
+        scheme_category_keys=scheme_category_keys,
+        activity_selected=activity_selected,
+        activity_other=activity_other,
+        activity_options=ACTIVITY_OPTIONS,
+        hostel_options=HOSTEL_OPTIONS,
+        previous_result_options=PREVIOUS_RESULT_OPTIONS,
+        pass_status_value=pass_status,
     )
 
 
@@ -2466,11 +2945,15 @@ def subjects(sac_id):
         flash("This SAC is locked while it awaits teacher review or after approval.", "error")
         return redirect(url_for("sac_preview", sac_id=record.id))
 
-    if validate_academic_values(academic_form_values(record), record.category):
+    if record_academic_errors(record):
         flash("Complete the required academic information before continuing.", "error")
         return redirect(url_for("edit_sac", sac_id=record.id, complete="1"))
 
     student = record.student
+    faculty, class_name = record_class(record)
+    class_list = active_class_subjects(faculty, class_name, record.semester)
+    if class_list:
+        return class_subjects_page(record, class_list)
     offering = syllabus_offering(
         student.faculty, student.class_name, record.semester, record.academic_year
     )
@@ -2543,6 +3026,77 @@ def subjects(sac_id):
         record=record,
         syllabus_pending=True,
         student=student,
+    )
+
+
+def record_class(record):
+    """Faculty and class a card belongs to (its snapshot, else the student's profile)."""
+    student = record.student
+    return (
+        record.faculty or (student.faculty if student else "") or "",
+        record.class_name or (student.class_name if student else "") or "",
+    )
+
+
+def active_class_subjects(faculty, class_name, semester):
+    """Active subjects the class teacher set for this exact faculty, class and semester."""
+    if not (faculty and class_name and semester) or semester not in class_semesters(class_name):
+        return []
+    return ClassSubject.query.filter_by(
+        faculty=faculty, class_name=class_name, semester=semester, is_active=True,
+    ).order_by(ClassSubject.sort_order, ClassSubject.id).all()
+
+
+def copy_class_subjects(record, class_subjects):
+    """Replace a card's subjects with a copy of the class list (name, code and credits)."""
+    if not class_subjects:
+        return False
+    for subject in list(record.subjects):
+        db.session.delete(subject)
+    db.session.flush()
+    for class_subject in class_subjects:
+        db.session.add(StudentSubject(
+            sac_id=record.id,
+            vertical="",
+            name=class_subject.subject_name,
+            basket_title="",
+            course_code=class_subject.course_code or "",
+            credits=class_subject.credits or "",
+            class_subject_id=class_subject.id,
+            subject_type="Compulsory",
+        ))
+    db.session.flush()
+    db.session.expire(record, ["subjects"])
+    return True
+
+
+def subject_signature(items):
+    return [
+        ((name or "").strip().lower(), (code or "").strip().lower(), (credits or "").strip())
+        for name, code, credits in items
+    ]
+
+
+def class_subjects_page(record, class_list):
+    """Subjects fetched automatically from the class teacher's list for this semester."""
+    if request.method == "POST":
+        copy_class_subjects(record, class_list)
+        db.session.commit()
+        flash("Subjects saved from your class subject list.", "success")
+        return redirect(url_for("sac_preview", sac_id=record.id))
+    saved = subject_signature((s.name, s.course_code, s.credits) for s in record.subjects)
+    current = subject_signature((s.subject_name, s.course_code, s.credits) for s in class_list)
+    total_credits = sum(
+        float(subject.credits) for subject in class_list
+        if re.fullmatch(r"\d+(\.\d+)?", subject.credits or "")
+    )
+    return render_template(
+        "subjects_class.html",
+        record=record,
+        class_list=class_list,
+        list_changed=bool(saved) and saved != current,
+        already_saved=bool(saved) and saved == current,
+        total_credits=total_credits,
     )
 
 
@@ -2623,6 +3177,15 @@ def syllabus_api():
     class_name = request.args.get("class_name", "")
     semester = request.args.get("semester", "")
     academic_year = request.args.get("academic_year", "")
+    class_list = active_class_subjects(faculty, class_name, semester)
+    if class_list:
+        return jsonify({
+            "status": "class",
+            "subjects": [
+                {"name": subject.subject_name, "course_code": subject.course_code, "credits": subject.credits}
+                for subject in class_list
+            ],
+        })
     offering = syllabus_offering(faculty, class_name, semester, academic_year)
     if not offering:
         return jsonify({"status": "pending", "message": "Pending Syllabus Verification"})
@@ -2726,13 +3289,16 @@ def submit_sac(sac_id):
         flash("Complete the highlighted personal information and upload a photo first.", "error")
         return redirect(url_for("profile", complete="1"))
 
-    academic_errors = validate_academic_values(
-        academic_form_values(record), record.category
-    )
+    academic_errors = record_academic_errors(record)
     if academic_errors:
         flash("Complete the highlighted academic information before submitting.", "error")
         return redirect(url_for("edit_sac", sac_id=record.id, complete="1"))
 
+    if not record.subjects:
+        faculty, class_name = record_class(record)
+        copy_class_subjects(record, active_class_subjects(faculty, class_name, record.semester))
+    if not record.faculty or not record.class_name:
+        record.faculty, record.class_name = record_class(record)
     record.status = "Submitted"
     record.approved_by_id = None
     record.approved_at = None
@@ -2855,14 +3421,14 @@ def download_sac(sac_id):
     story.append(Paragraph("Academic Information", styles["Heading2"]))
     academic_pairs = [
         ("College", COLLEGE),
-        ("Faculty / Stream", student.faculty or "-"),
+        ("Faculty / Stream", record.faculty or student.faculty or "-"),
         ("Course Name", record.course_name or student.faculty or "-"),
-        ("Class / Academic Year", student.class_name or "-"),
-        ("Semester", record.semester),
-        ("Division", record.division or "-"),
+        ("Class / Academic Year", record.class_name or student.class_name or "-"),
+        ("Semester", semester_label(record.semester)),
         ("Roll Number", student.roll_no or "-"),
         ("SPPU PRN", student.prn or "-"),
         ("Academic Year", record.academic_year),
+        ("Previous Semester Result", previous_result_label(record.pass_status) or "-"),
     ]
     academic_rows = []
     for index in range(0, len(academic_pairs), 2):
@@ -2915,6 +3481,42 @@ def download_sac(sac_id):
         ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
     ]))
     story.append(performance)
+    story.append(Spacer(1, 8))
+
+    story.append(Paragraph("Scholarship, Hostel &amp; Activities", styles["Heading2"]))
+    other_pairs = [
+        ("Category", record.category or "-"),
+        ("Scholarship Applied", record.scholarship_applied or "-"),
+        ("Scholarship Scheme", record.scholarship_type or "-"),
+        ("Scheme Department", record.scholarship_department or "-"),
+        ("Hostel / Residence", record.hostel_type or "-"),
+        ("Hostel Name / Room", record.hostel_name_room or "-"),
+        ("NSS / NCC / Earn &amp; Learn / Clubs", record.activities or "-"),
+        ("", ""),
+    ]
+    other_rows = []
+    for index in range(0, len(other_pairs), 2):
+        left, right = other_pairs[index], other_pairs[index + 1]
+        other_rows.append([
+            Paragraph(left[0], styles["Normal"]),
+            sac_pdf_value_paragraph(html_escape(str(left[1])), styles),
+            Paragraph(right[0], styles["Normal"]),
+            sac_pdf_value_paragraph(html_escape(str(right[1])), styles),
+        ])
+    other_table = Table(other_rows, colWidths=[82, 180, 82, 180])
+    other_table.setStyle(TableStyle([
+        ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#a9b9af")),
+        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#fbfcfb")),
+        ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
+        ("FONTNAME", (2, 0), (2, -1), "Helvetica-Bold"),
+        ("TEXTCOLOR", (0, 0), (0, -1), colors.HexColor("#174f35")),
+        ("TEXTCOLOR", (2, 0), (2, -1), colors.HexColor("#174f35")),
+        ("FONTSIZE", (0, 0), (-1, -1), 8),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    story.append(other_table)
     story.append(Spacer(1, 8))
 
     story.append(Paragraph("Subject Details", styles["Heading2"]))
@@ -3018,6 +3620,12 @@ def admin_dashboard():
     return render_admin_applications("all")
 
 
+TEACHER_DASHBOARD_STATUSES = {
+    "all": "All", "pending": "Pending", "approved": "Approved", "rejected": "Rejected",
+    "correction": "Correction required", "draft": "Draft", "none": "No application",
+}
+
+
 @app.route("/teacher/dashboard")
 def teacher_dashboard():
     user = login_required()
@@ -3026,46 +3634,128 @@ def teacher_dashboard():
     if user.role != "teacher":
         abort(403)
 
+    sees_all = staff_sees_all_classes(user)
     search = request.args.get("q", "").strip()[:120]
     page = max(1, request.args.get("page", 1, type=int) or 1)
-    query = staff_assignment_filter(
+    status = request.args.get("status", "all").strip().lower()
+    if status not in TEACHER_DASHBOARD_STATUSES:
+        status = "all"
+    selected_faculty = request.args.get("faculty", "").strip() if sees_all else ""
+    if selected_faculty not in FACULTIES:
+        selected_faculty = ""
+    selected_class = request.args.get("class_name", "").strip() if sees_all else ""
+    if selected_class not in FACULTY_CLASSES.get(selected_faculty, ()) and not (
+        not selected_faculty and any(selected_class in classes for classes in FACULTY_CLASSES.values())
+    ):
+        selected_class = ""
+    if sees_all:
+        semester_options = list(SEMESTERS)
+    else:
+        semester_options = list(class_semesters(user.assigned_class_name))
+    selected_semester = request.args.get("semester", "").strip()
+    if selected_semester not in semester_options:
+        selected_semester = ""
+    selected_year = request.args.get("academic_year", "").strip()[:20]
+
+    # Class scope comes from the teacher's account (session), never from the URL.
+    students = staff_assignment_filter(
         Student.query.join(User, Student.user_id == User.id), user
     ).filter(Student.is_deleted.is_(False))
+    if selected_faculty:
+        students = students.filter(Student.faculty == selected_faculty)
+    if selected_class:
+        students = students.filter(Student.class_name == selected_class)
+
+    record_conditions = [SACRecord.is_archived.is_(False)]
     assigned_year = (user.assigned_academic_year or "").strip()
     if assigned_year:
-        query = query.filter(Student.sac_records.any(SACRecord.academic_year == assigned_year))
+        record_conditions.append(SACRecord.academic_year == assigned_year)
+        students = students.filter(Student.sac_records.any(SACRecord.academic_year == assigned_year))
+    if selected_year:
+        record_conditions.append(SACRecord.academic_year == selected_year)
+    if selected_semester:
+        record_conditions.append(SACRecord.semester == selected_semester)
+    scope_record_conditions = list(record_conditions)
+    if status in TEACHER_STATUS_FILTERS:
+        record_conditions.append(SACRecord.status.in_(TEACHER_STATUS_FILTERS[status]))
+
+    if status == "none":
+        students = students.filter(~Student.sac_records.any(db.and_(*record_conditions)))
+    elif len(record_conditions) > 1:
+        students = students.filter(Student.sac_records.any(db.and_(*record_conditions)))
     if search:
         term = f"%{search}%"
-        query = query.filter(or_(
+        students = students.filter(or_(
             Student.name.ilike(term),
             User.email.ilike(term),
             Student.prn.ilike(term),
             Student.roll_no.ilike(term),
         ))
-    pagination = query.order_by(Student.name, Student.id).paginate(
+    pagination = students.order_by(Student.name, Student.id).paginate(
         page=page, per_page=20, error_out=False
     )
+
     student_ids = [student.id for student in pagination.items]
     latest_records = {}
     approved_student_ids = set()
     if student_ids:
-        records = SACRecord.query.filter(
-            SACRecord.student_id.in_(student_ids)
-        ).order_by(
-            SACRecord.created_at.desc().nulls_last(),
-            SACRecord.id.desc(),
-        ).all()
-        for record in records:
+        if status == "none":
+            matching = []
+        else:
+            matching = SACRecord.query.filter(
+                SACRecord.student_id.in_(student_ids), *record_conditions
+            ).order_by(SACRecord.created_at.desc().nulls_last(), SACRecord.id.desc()).all()
+        for record in matching:
             latest_records.setdefault(record.student_id, record)
-            if record.status == "Approved":
-                approved_student_ids.add(record.student_id)
+        approved_student_ids = {
+            student_id for (student_id,) in db.session.query(SACRecord.student_id).filter(
+                SACRecord.student_id.in_(student_ids), SACRecord.status == "Approved"
+            )
+        }
 
+    scope_students = staff_assignment_filter(Student.query, user).filter(Student.is_deleted.is_(False))
+    scope_records = staff_assignment_filter(
+        SACRecord.query.join(Student, SACRecord.student_id == Student.id), user
+    ).filter(Student.is_deleted.is_(False), *scope_record_conditions)
+    if selected_faculty:
+        scope_students = scope_students.filter(Student.faculty == selected_faculty)
+        scope_records = scope_records.filter(Student.faculty == selected_faculty)
+    if selected_class:
+        scope_students = scope_students.filter(Student.class_name == selected_class)
+        scope_records = scope_records.filter(Student.class_name == selected_class)
+    stats = {
+        "students": scope_students.count(),
+        "pending": scope_records.filter(SACRecord.status.in_(TEACHER_STATUS_FILTERS["pending"])).count(),
+        "approved": scope_records.filter(SACRecord.status.in_(TEACHER_STATUS_FILTERS["approved"])).count(),
+        "rejected": scope_records.filter(SACRecord.status.in_(TEACHER_STATUS_FILTERS["rejected"])).count(),
+    }
+    academic_years = [
+        year for (year,) in staff_assignment_filter(
+            db.session.query(SACRecord.academic_year).join(Student, SACRecord.student_id == Student.id), user
+        ).filter(Student.is_deleted.is_(False)).distinct().order_by(SACRecord.academic_year.desc()).all()
+        if year
+    ]
+    filter_args = {
+        "q": search, "status": status, "semester": selected_semester,
+        "academic_year": selected_year, "faculty": selected_faculty, "class_name": selected_class,
+    }
     return render_template(
         "teacher_dashboard.html",
         pagination=pagination,
         latest_records=latest_records,
         approved_student_ids=approved_student_ids,
         search=search,
+        stats=stats,
+        sees_all=sees_all,
+        status_options=TEACHER_DASHBOARD_STATUSES,
+        selected_status=status,
+        semester_options=semester_options,
+        selected_semester=selected_semester,
+        academic_years=academic_years,
+        selected_year=selected_year,
+        selected_faculty=selected_faculty,
+        selected_class=selected_class,
+        filter_args={key: value for key, value in filter_args.items() if value and value != "all"},
     )
 
 
@@ -3170,8 +3860,8 @@ def application_list_query(staff, filters):
         query = query.filter(SACRecord.academic_year == filters["academic_year"])
     if filters["semester"]:
         query = query.filter(SACRecord.semester == filters["semester"])
-    if APPLICATION_FILTERS[status_filter]:
-        query = query.filter(SACRecord.status.in_(APPLICATION_FILTERS[status_filter]))
+    if status_filter_values(staff, status_filter):
+        query = query.filter(SACRecord.status.in_(status_filter_values(staff, status_filter)))
     if filters["search"]:
         term = f"%{filters['search']}%"
         query = query.filter(or_(
@@ -3180,6 +3870,7 @@ def application_list_query(staff, filters):
             Student.faculty.ilike(term),
             Student.class_name.ilike(term),
             Student.roll_no.ilike(term),
+            Student.prn.ilike(term),
         ))
     return query.order_by(
         SACRecord.created_at.desc().nulls_last(),
@@ -3242,9 +3933,9 @@ def render_admin_applications(status_filter):
     stats = {
         "students": scoped_students.count(),
         "applications": scoped_records.count(),
-        "pending": scoped_records.filter(SACRecord.status.in_(PENDING_STATUSES)).count(),
-        "approved": scoped_records.filter(SACRecord.status == "Approved").count(),
-        "rejected": scoped_records.filter(SACRecord.status == "Rejected").count(),
+        "pending": scoped_records.filter(SACRecord.status.in_(status_filter_values(staff, "pending"))).count(),
+        "approved": scoped_records.filter(SACRecord.status.in_(status_filter_values(staff, "approved"))).count(),
+        "rejected": scoped_records.filter(SACRecord.status.in_(status_filter_values(staff, "rejected"))).count(),
         "archived": archived_count,
     }
     return render_template(
@@ -3829,7 +4520,15 @@ def admin_new_sac():
             assigned_year
             or (latest_record.academic_year if latest_record else current_academic_year())
         )
-        semester = SAC_CARD_CREATION_SEMESTERS[0]
+        semester = (
+            class_semesters(selected_student.class_name) if selected_student else ()
+        ) or SAC_CARD_CREATION_SEMESTERS
+        semester = semester[0]
+
+    def allowed_semesters(student):
+        if student and class_semesters(student.class_name):
+            return class_semesters(student.class_name)
+        return SEMESTERS if not student else SAC_CARD_CREATION_SEMESTERS
 
     form_values = {
         "student_id": raw_student_id,
@@ -3845,8 +4544,13 @@ def admin_new_sac():
             field_errors["academic_year"] = (
                 f"This account can create cards only for {assigned_year}."
             )
-        if semester not in SAC_CARD_CREATION_SEMESTERS:
-            field_errors["semester"] = "Choose a semester from I to VI."
+        if semester not in allowed_semesters(selected_student):
+            field_errors["semester"] = (
+                f"For {selected_student.class_name}, choose "
+                + " or ".join(semester_label(item) for item in allowed_semesters(selected_student)) + "."
+                if selected_student and class_semesters(selected_student.class_name)
+                else "Choose a valid semester."
+            )
 
         if selected_student and not field_errors.get("academic_year") and not field_errors.get("semester"):
             existing_record = existing_sac_card(
@@ -3863,7 +4567,8 @@ def admin_new_sac():
             students=students,
             form_values=form_values,
             field_errors=field_errors,
-            semesters=SAC_CARD_CREATION_SEMESTERS,
+            semesters=allowed_semesters(selected_student),
+            class_semester_options=class_semester_map(),
             assigned_year=assigned_year,
             academic_year_options=academic_year_options,
             existing_record=existing_record,
@@ -3878,10 +4583,16 @@ def admin_new_sac():
             academic_year=academic_year,
             semester=semester,
             course_name=selected_student.faculty or "",
+            faculty=selected_student.faculty,
+            class_name=selected_student.class_name,
             student_photo=student_photo_filename(selected_student),
         )
         db.session.add(record)
         try:
+            db.session.flush()
+            copy_class_subjects(record, active_class_subjects(
+                selected_student.faculty, selected_student.class_name, semester
+            ))
             db.session.commit()
         except IntegrityError:
             db.session.rollback()
@@ -3959,11 +4670,12 @@ def admin_student_photo(student_id):
     if not is_teacher(user):
         abort(403)
     student = db.session.get(Student, student_id)
-    if not student or not student.photo_filename:
+    if not student or not staff_can_access_student(user, student):
         abort(404)
-    if not staff_can_access_student(user, student):
+    filename = student_photo_filename(student)
+    if not filename:
         abort(404)
-    return send_stored_file(student.photo_filename)
+    return send_stored_file(filename)
 
 
 @app.route("/admin/applications/<int:sac_id>")
@@ -4032,19 +4744,25 @@ def admin_action(sac_id, action):
         abort(404)
     if not staff_can_access_student(user, record.student):
         abort(404)
-    allowed_statuses = {"Submitted", "Under Verification", "Correction Required"}
-    if user.role == "admin":
-        allowed_statuses = {"Teacher Approved"}
+    if action not in {"approve", "reject", "correction"}:
+        abort(404)
+    if user.role == "admin" and action == "correction":
+        abort(403)
+    teacher_stage = {"Submitted", "Under Verification", "Correction Required"}
+    if user.role == "teacher":
+        allowed_statuses = teacher_stage
+    elif action == "approve":
+        allowed_statuses = {"Teacher Approved"}  # final approval after the class teacher
+    else:
+        allowed_statuses = teacher_stage | {"Teacher Approved"}  # admin may reject any pending card
     if record.status not in allowed_statuses:
         flash("This application is not ready for your approval stage.", "error")
         return redirect(url_for("admin_applications"))
-    if user.role == "admin" and action != "approve":
-        abort(403)
-    if user.role == "teacher" and action not in {"approve", "reject", "correction"}:
-        abort(404)
 
     if not record.submitted_at:
         record.submitted_at = record.created_at or datetime.now(timezone.utc)
+    record.reviewed_by_id = user.id
+    record.reviewed_at = datetime.now(timezone.utc)
 
     if action == "approve":
         if user.role == "teacher":
@@ -4060,12 +4778,14 @@ def admin_action(sac_id, action):
             record.approved_at = datetime.now(timezone.utc)
             message = "SAC application approved by admin. Final card is now available."
     elif action == "reject":
-        rejection_remarks = request.form.get("remarks", "").strip()
+        rejection_remarks = request.form.get("remarks", "").strip()[:1000]
         if not rejection_remarks:
+            db.session.rollback()
             flash("Add a reason before rejecting an application.", "error")
             return redirect(url_for("admin_applications"))
         record.status = "Rejected"
         record.remarks = rejection_remarks
+        record.rejection_reason = rejection_remarks
         record.approved_by_id = None
         record.approved_at = None
         record.rejected_by_id = user.id
@@ -4098,8 +4818,6 @@ def admin_action(sac_id, action):
 # Admin: SPPU syllabus management
 # --------------------------------------------------
 
-CLASS_SEMESTERS = {0: ("Semester I", "Semester II"), 1: ("Semester III", "Semester IV"),
-                   2: ("Semester V", "Semester VI"), 3: ("Semester VII", "Semester VIII")}
 SYLLABUS_IMPORT_COLUMNS = (
     "Faculty", "Class", "Semester", "Category", "Subject Name", "Course Code",
     "Credits", "Type", "Elective Group", "Choose Count", "Option",
@@ -4121,10 +4839,6 @@ def require_syllabus_admin():
     if user.role != "admin":
         abort(403)
     return user, None
-
-
-def class_semesters(class_name):
-    return CLASS_SEMESTERS.get(class_year_index(class_name), ())
 
 
 def syllabus_coverage(pattern):
@@ -4758,6 +5472,383 @@ def admin_subjects():
     )
 
 
+# --------------------------------------------------
+# Class subject management (teacher: own class only; admin: every class)
+# --------------------------------------------------
+
+def parse_class_subject_form(form):
+    """Validate subject name, course code and credits. Returns (values, error)."""
+    name = re.sub(r"\s+", " ", form.get("subject_name") or "").strip()
+    course_code = re.sub(r"\s+", " ", form.get("course_code") or "").strip().upper()
+    credits = (form.get("credits") or "").strip()
+    if credits.endswith(".0"):
+        credits = credits[:-2]
+    if not name:
+        return None, "Enter the subject name."
+    if len(name) > 200:
+        return None, "Subject name must be 200 characters or fewer."
+    if len(course_code) > 60:
+        return None, "Course code must be 60 characters or fewer."
+    if not credits:
+        return None, "Enter the credits."
+    if not re.fullmatch(r"\d{1,2}(\.\d{1,2})?", credits) or float(credits) <= 0:
+        return None, "Credits must be a number such as 2, 4 or 1.5."
+    return {"subject_name": name, "course_code": course_code, "credits": credits}, None
+
+
+def class_subject_duplicate(faculty, class_name, semester, values, exclude_id=None):
+    query = ClassSubject.query.filter_by(faculty=faculty, class_name=class_name, semester=semester)
+    if exclude_id:
+        query = query.filter(ClassSubject.id != exclude_id)
+    conditions = [db.func.lower(ClassSubject.subject_name) == values["subject_name"].lower()]
+    if values["course_code"]:
+        conditions.append(db.func.lower(ClassSubject.course_code) == values["course_code"].lower())
+    return query.filter(or_(*conditions)).first()
+
+
+def class_subject_scope(user):
+    """(faculty, class_name, semester) chosen on the page, limited to what the user may manage."""
+    if staff_sees_all_classes(user):
+        faculty = request.values.get("faculty", "").strip()
+        if faculty not in FACULTIES:
+            faculty = FACULTIES[0]
+        class_name = request.values.get("class_name", "").strip()
+        if class_name not in FACULTY_CLASSES[faculty]:
+            class_name = FACULTY_CLASSES[faculty][0]
+    else:
+        faculty = (user.assigned_faculty or "").strip()
+        class_name = (user.assigned_class_name or "").strip()
+    semester = request.values.get("semester", "").strip()
+    if semester not in class_semesters(class_name):
+        semester = (class_semesters(class_name) or ("",))[0]
+    return faculty, class_name, semester
+
+
+@app.route("/staff/subjects", methods=["GET", "POST"])
+def class_subjects():
+    user = login_required()
+    if not user:
+        return redirect(login_redirect_url())
+    if not is_teacher(user):
+        abort(403)
+    faculty, class_name, semester = class_subject_scope(user)
+    if not faculty or not class_name or faculty not in FACULTIES or not semester:
+        flash("Your account is not assigned to a class yet. Contact the administrator.", "error")
+        return redirect(url_for("admin_dashboard" if user.role == "admin" else "teacher_dashboard"))
+    if not staff_can_manage_class(user, faculty, class_name):
+        abort(403)
+
+    def back():
+        return redirect(url_for("class_subjects", faculty=faculty, class_name=class_name, semester=semester))
+
+    if request.method == "POST":
+        # The posted class and semester must be exactly the ones this user may manage.
+        for key, value in (("faculty", faculty), ("class_name", class_name), ("semester", semester)):
+            posted = (request.form.get(key) or "").strip()
+            if (posted or key == "semester") and posted != value:
+                abort(403)
+        action = request.form.get("action", "add")
+        now = datetime.now(timezone.utc)
+        subject = None
+        if action in {"update", "delete", "toggle"}:
+            subject = db.session.get(ClassSubject, request.form.get("subject_id", type=int))
+            # Ownership check: the subject must belong to a class this user manages.
+            if not subject or not staff_can_manage_class(user, subject.faculty, subject.class_name):
+                abort(404)
+            if (subject.faculty, subject.class_name, subject.semester) != (faculty, class_name, semester):
+                abort(404)
+        if action in {"add", "update"}:
+            values, error = parse_class_subject_form(request.form)
+            if not error and class_subject_duplicate(
+                faculty, class_name, semester, values, exclude_id=subject.id if subject else None
+            ):
+                error = "This subject name or course code already exists for this semester."
+            if error:
+                flash(error, "error")
+                return back()
+            if action == "add":
+                count = ClassSubject.query.filter_by(
+                    faculty=faculty, class_name=class_name, semester=semester
+                ).count()
+                db.session.add(ClassSubject(
+                    faculty=faculty, class_name=class_name, semester=semester,
+                    sort_order=count + 1, is_active=True,
+                    created_by_id=user.id, updated_by_id=user.id,
+                    created_at=now, updated_at=now, **values,
+                ))
+                message = f"Subject '{values['subject_name']}' added for {class_name} {semester_label(semester)}."
+            else:
+                for field, value in values.items():
+                    setattr(subject, field, value)
+                subject.updated_by_id = user.id
+                subject.updated_at = now
+                message = "Subject updated. New SAC cards will use the updated list."
+        elif action == "delete":
+            db.session.delete(subject)
+            message = "Subject deleted. Cards already submitted keep their saved subjects."
+        elif action == "toggle":
+            subject.is_active = not subject.is_active
+            subject.updated_by_id = user.id
+            subject.updated_at = now
+            message = "Subject is now active." if subject.is_active else "Subject is now inactive and hidden from students."
+        elif action == "import_official":
+            offering = syllabus_offering(faculty, class_name, semester, current_academic_year())
+            added = 0
+            if offering:
+                count = ClassSubject.query.filter_by(
+                    faculty=faculty, class_name=class_name, semester=semester
+                ).count()
+                for catalog in offering["compulsory"]:
+                    values = {
+                        "subject_name": catalog.name[:200],
+                        "course_code": (catalog.course_code or "").upper()[:60],
+                        "credits": catalog.credits or "",
+                    }
+                    if class_subject_duplicate(faculty, class_name, semester, values):
+                        continue
+                    added += 1
+                    db.session.add(ClassSubject(
+                        faculty=faculty, class_name=class_name, semester=semester,
+                        sort_order=count + added, is_active=True,
+                        created_by_id=user.id, updated_by_id=user.id,
+                        created_at=now, updated_at=now, **values,
+                    ))
+            message = (
+                f"{added} compulsory subject(s) copied from the published SPPU syllabus."
+                if offering else "No published SPPU syllabus is available for this class and semester."
+            )
+        else:
+            abort(400)
+        try:
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            flash("This subject already exists for this semester.", "error")
+            return back()
+        flash(message, "success")
+        return back()
+
+    subjects_list = ClassSubject.query.filter_by(
+        faculty=faculty, class_name=class_name, semester=semester,
+    ).order_by(ClassSubject.sort_order, ClassSubject.id).all()
+    total_credits = sum(
+        float(subject.credits) for subject in subjects_list
+        if subject.is_active and re.fullmatch(r"\d+(\.\d+)?", subject.credits or "")
+    )
+    counts = {
+        (row_faculty, row_class, row_semester): count
+        for row_faculty, row_class, row_semester, count in db.session.query(
+            ClassSubject.faculty, ClassSubject.class_name, ClassSubject.semester,
+            db.func.count(ClassSubject.id),
+        ).filter(ClassSubject.is_active.is_(True)).group_by(
+            ClassSubject.faculty, ClassSubject.class_name, ClassSubject.semester
+        )
+    }
+    return render_template(
+        "class_subjects.html",
+        faculty=faculty, class_name=class_name, semester=semester,
+        semester_options=class_semesters(class_name),
+        subjects=subjects_list,
+        total_credits=total_credits,
+        sees_all=staff_sees_all_classes(user),
+        subject_counts=counts,
+        official_available=bool(syllabus_offering(faculty, class_name, semester, current_academic_year())),
+    )
+
+
+# --------------------------------------------------
+# Admin: teacher accounts, semester mapping and scholarship catalogue
+# --------------------------------------------------
+
+def require_admin():
+    user = login_required()
+    if not user:
+        return None, redirect(login_redirect_url())
+    if user.role != "admin":
+        abort(403)
+    return user, None
+
+
+@app.route("/admin/teachers", methods=["GET", "POST"])
+def admin_teachers():
+    user, response = require_admin()
+    if response:
+        return response
+    temporary = None
+    if request.method == "POST":
+        action = request.form.get("action", "")
+        if action == "create_missing":
+            created = ensure_class_teacher_accounts()
+            flash(
+                f"{len(created)} class teacher login(s) created." if created
+                else "All class teacher logins already exist.",
+                "success",
+            )
+            return redirect(url_for("admin_teachers"))
+        account = db.session.get(User, request.form.get("user_id", type=int))
+        if (
+            not account or account.role not in {"teacher", "admin"} or account.id == user.id
+            or not (staff_sees_all_classes(user) or staff_can_manage_class(
+                user, account.assigned_faculty, account.assigned_class_name))
+        ):
+            abort(404)
+        if action == "toggle":
+            account.is_active = not account.is_active
+            db.session.commit()
+            flash(f"{account.username} is now {'active' if account.is_active else 'inactive'}.", "success")
+            return redirect(url_for("admin_teachers"))
+        if action == "reset":
+            password = generate_temporary_password()
+            account.password_hash = generate_password_hash(password)
+            account.must_change_password = True
+            db.session.commit()
+            temporary = {"username": account.username, "password": password}
+        elif action == "assign" and account.role == "teacher":
+            faculty = request.form.get("faculty", "").strip()
+            class_name = request.form.get("class_name", "").strip()
+            if faculty not in FACULTIES or class_name not in FACULTY_CLASSES[faculty]:
+                flash("Choose a valid faculty and class.", "error")
+            else:
+                account.assigned_faculty = faculty
+                account.assigned_class_name = class_name
+                account.assigned_academic_year = None
+                db.session.commit()
+                flash(f"{account.username} is assigned to {class_name}.", "success")
+            return redirect(url_for("admin_teachers"))
+        else:
+            abort(400)
+    staff_query = User.query.filter(User.role.in_(("teacher", "admin")))
+    if not staff_sees_all_classes(user):
+        staff_query = staff_query.filter(
+            User.assigned_faculty == user.assigned_faculty,
+            User.assigned_class_name == user.assigned_class_name,
+        )
+    accounts = staff_query.order_by(User.role, User.assigned_faculty, User.assigned_class_name, User.username).all()
+    class_order = {
+        class_name: index
+        for index, (_, class_name, _) in enumerate(CLASS_TEACHER_ACCOUNTS)
+    }
+    accounts.sort(key=lambda account: (
+        account.role != "teacher",
+        class_order.get(account.assigned_class_name, -1 if account.assigned_class_name == ALL_CLASSES else 999),
+        account.username,
+    ))
+    student_counts = dict(
+        db.session.query(Student.class_name, db.func.count(Student.id))
+        .filter(Student.is_deleted.is_(False)).group_by(Student.class_name).all()
+    )
+    existing_usernames = {account.username for account in accounts}
+    missing = [username for _, _, username in CLASS_TEACHER_ACCOUNTS if username not in existing_usernames]
+    semester_mapping = [
+        {
+            "year": YEAR_LABELS[index],
+            "classes": [name for names in FACULTY_CLASSES.values() for name in names if class_year_index(name) == index],
+            "semesters": semesters,
+        }
+        for index, semesters in CLASS_SEMESTERS.items()
+    ]
+    return render_template(
+        "admin_teachers.html",
+        accounts=accounts,
+        temporary=temporary,
+        student_counts=student_counts,
+        missing=missing if staff_sees_all_classes(user) else [],
+        semester_mapping=semester_mapping,
+        class_usernames={class_name: username for _, class_name, username in CLASS_TEACHER_ACCOUNTS},
+    )
+
+
+def parse_scheme_form(form):
+    name = re.sub(r"\s+", " ", form.get("scheme_name") or "").strip()
+    department = re.sub(r"\s+", " ", form.get("department") or "").strip()
+    categories = [key for key in form.getlist("eligible_categories") if key in SCHEME_CATEGORY_LABELS]
+    description = (form.get("description") or "").strip()
+    academic_year = (form.get("academic_year") or "").strip()
+    if not name or len(name) > 150:
+        return None, "Enter the scheme name (up to 150 characters)."
+    if not department or len(department) > 150:
+        return None, "Enter the department (up to 150 characters)."
+    if not categories:
+        return None, "Choose at least one eligible category (or All categories)."
+    if academic_year and not re.fullmatch(r"20\d{2}-\d{2}", academic_year):
+        return None, "Academic year must look like 2026-27, or be left blank for every year."
+    if len(description) > 1000:
+        return None, "Description must be 1,000 characters or fewer."
+    return {
+        "scheme_name": name,
+        "department": department,
+        "eligible_categories": "ALL" if "ALL" in categories else ",".join(categories),
+        "description": description,
+        "academic_year": academic_year,
+    }, None
+
+
+@app.route("/admin/scholarships", methods=["GET", "POST"])
+def admin_scholarships():
+    user, response = require_admin()
+    if response:
+        return response
+    if request.method == "POST":
+        action = request.form.get("action", "add")
+        now = datetime.now(timezone.utc)
+        if action == "toggle":
+            scheme = db.session.get(ScholarshipScheme, request.form.get("scheme_id", type=int)) or abort(404)
+            scheme.is_active = not scheme.is_active
+            scheme.updated_at = now
+            db.session.commit()
+            flash(f"'{scheme.scheme_name}' is now {'active' if scheme.is_active else 'inactive'}.", "success")
+            return redirect(url_for("admin_scholarships"))
+        values, error = parse_scheme_form(request.form)
+        if error:
+            flash(error, "error")
+            return redirect(url_for("admin_scholarships"))
+        if action == "update":
+            scheme = db.session.get(ScholarshipScheme, request.form.get("scheme_id", type=int)) or abort(404)
+        elif action == "add":
+            scheme = ScholarshipScheme(
+                created_at=now, is_active=True,
+                sort_order=(db.session.query(db.func.max(ScholarshipScheme.sort_order)).scalar() or 0) + 1,
+            )
+            db.session.add(scheme)
+        else:
+            abort(400)
+        for field, value in values.items():
+            setattr(scheme, field, value)
+        scheme.updated_at = now
+        try:
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            flash("A scheme with this name already exists in this department.", "error")
+            return redirect(url_for("admin_scholarships"))
+        flash("Scholarship scheme saved.", "success")
+        return redirect(url_for("admin_scholarships"))
+    schemes = ScholarshipScheme.query.order_by(
+        ScholarshipScheme.department, ScholarshipScheme.sort_order, ScholarshipScheme.id
+    ).all()
+    usage = dict(
+        db.session.query(SACRecord.scholarship_scheme_id, db.func.count(SACRecord.id))
+        .filter(SACRecord.scholarship_scheme_id.isnot(None))
+        .group_by(SACRecord.scholarship_scheme_id).all()
+    )
+    return render_template(
+        "admin_scholarships.html",
+        schemes=schemes,
+        usage=usage,
+        departments=sorted({scheme.department for scheme in schemes if scheme.department}),
+        category_labels=SCHEME_CATEGORY_LABELS,
+        scheme_category_keys=scheme_category_keys,
+        eligibility_note=SCHOLARSHIP_ELIGIBILITY_NOTE,
+    )
+
+
+@app.cli.command("provision-sac-teachers")
+def provision_sac_teachers():
+    """Create the missing class teacher logins (fybcssac / fybcssac123 style)."""
+    created = ensure_class_teacher_accounts()
+    click.echo(f"Created {len(created)} class teacher login(s): {', '.join(created) or 'none'}.")
+
+
 @app.cli.command("provision-class-staff")
 @click.option(
     "--password-env",
@@ -4965,6 +6056,69 @@ def create_teacher():
     print("Teacher account created successfully.")
 
 # --------------------------------------------------
+# MahaDBT scholarship catalogue (first run only; then managed by the admin)
+# --------------------------------------------------
+
+DHE = "Directorate of Higher Education (DHE)"
+SJSA = "Social Justice and Special Assistance Department"
+TDD = "Tribal Development Department"
+OBC_DEPT = "OBC, SEBC, VJNT and SBC Welfare Department"
+MDD = "Minority Development Department"
+DTE_DMER = "DTE / DMER (Technical and Medical Education)"
+DEFAULT_SCHOLARSHIP_SCHEMES = (
+    (DHE, "Rajarshi Chhatrapati Shahu Maharaj Shikshan Shulkh Shishyavrutti Scheme (EBC)", "OPEN,EWS,SEBC",
+     "Tuition fee scholarship for economically backward students (Open / EWS / SEBC). Family income limit applies."),
+    (DHE, "Applicable Open Category Fee Reimbursement Schemes", "OPEN,EWS",
+     "Other fee reimbursement schemes for open-category students as notified on MahaDBT."),
+    (DHE, "Dr. Punjabrao Deshmukh Vasatigruh Nirvah Bhatta Yojna (DHE)", "OPEN,EWS,SEBC",
+     "Hostel maintenance allowance for students living away from home; parent occupation and income conditions apply."),
+    (DHE, "State Government Open Merit Scholarship", "ALL", "Merit-based scholarship for all categories."),
+    (DHE, "Eklavya Scholarship", "ALL", "Merit scholarship (mainly post-graduate arts, commerce and science); marks and income conditions apply."),
+    (DHE, "Assistance to Meritorious Students scholarship - Senior Level", "ALL", "Merit scholarship for senior-level students."),
+    (DHE, "Scholarship to Meritorious students possessing Mathematics /Physics", "ALL", "Merit scholarship for Mathematics / Physics students."),
+    (DHE, "Education Concession to the Children of Ex-Servicemen", "ALL", "For children of ex-servicemen."),
+    (DHE, "Education Concession to the Children Freedom Fighter", "ALL", "For children of freedom fighters."),
+    (DHE, "Government Vidyaniketan Scholarship", "ALL", "For former students of Government Vidyaniketan schools."),
+    (SJSA, "Government of India Post-Matric Scholarship", "SC", "Post-matric scholarship for Scheduled Caste students; family income limit applies."),
+    (SJSA, "Post-Matric Tuition Fee and Examination Fee (Freeship)", "SC", "Tuition and examination fee freeship for SC students above the scholarship income limit."),
+    (SJSA, "Rajarshri Chhatrapati Shahu Maharaj Merit Scholarship", "SC", "Merit scholarship for SC students (check the class / course eligibility on MahaDBT)."),
+    (SJSA, "Post-Matric Scholarship for persons with disability", "ALL", "For students with a disability certificate (40% or more); all categories."),
+    (TDD, "Post Matric Scholarship Scheme (Government Of India)", "ST", "Post-matric scholarship for Scheduled Tribe students; family income limit applies."),
+    (TDD, "Tuition Fee & Exam Fee for Tribal Students (Freeship)", "ST", "Tuition and examination fee freeship for ST students."),
+    (OBC_DEPT, "Post Matric Scholarship to OBC Students", "OBC", "Post-matric scholarship for OBC students; family income limit applies."),
+    (OBC_DEPT, "Tuition Fees and Examination Fees to OBC Students", "OBC", "Tuition and examination fee reimbursement for OBC students."),
+    (OBC_DEPT, "Applicable OBC Girls Scholarship Schemes", "OBC", "Fee schemes for OBC girl students as notified on MahaDBT (course and income conditions apply)."),
+    (OBC_DEPT, "Post Matric Scholarship to VJNT Students", "VJNT", "Post-matric scholarship for VJ / NT students; family income limit applies."),
+    (OBC_DEPT, "Tuition Fees and Examination Fees to VJNT Students", "VJNT", "Tuition and examination fee reimbursement for VJ / NT students."),
+    (OBC_DEPT, "Post Matric Scholarship to SBC Students", "SBC", "Post-matric scholarship for SBC students; family income limit applies."),
+    (OBC_DEPT, "Tuition Fees and Examination Fees to SBC Students", "SBC", "Tuition and examination fee reimbursement for SBC students."),
+    (OBC_DEPT, "Applicable SEBC Scholarship Schemes", "SEBC", "Schemes for SEBC students as notified on MahaDBT."),
+    (MDD, "State Minority Scholarship Part II (DHE)", "ALL", "For students from notified minority communities; income and marks conditions apply."),
+    (MDD, "Applicable Minority Scholarship Schemes", "ALL", "Other minority community schemes as notified on MahaDBT."),
+    (DTE_DMER, "Applicable DTE / DMER Schemes (professional courses)", "ALL", "For technical / medical professional courses only."),
+)
+
+
+def seed_scholarship_schemes():
+    """Fill an empty scholarship catalogue once; afterwards the admin manages it."""
+    if ScholarshipScheme.query.first():
+        return 0
+    now = datetime.now(timezone.utc)
+    for order, (department, name, categories, description) in enumerate(DEFAULT_SCHOLARSHIP_SCHEMES, start=1):
+        db.session.add(ScholarshipScheme(
+            scheme_name=name, department=department, eligible_categories=categories,
+            description=description, academic_year="", sort_order=order, is_active=True,
+            created_at=now, updated_at=now,
+        ))
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()  # seeded by another server instance at the same time
+        return 0
+    return len(DEFAULT_SCHOLARSHIP_SCHEMES)
+
+
+# --------------------------------------------------
 # Create database tables and run application
 # --------------------------------------------------
 
@@ -4978,6 +6132,7 @@ with app.app_context():
             "assigned_academic_year": "VARCHAR(20)",
             "is_active": "BOOLEAN NOT NULL DEFAULT TRUE",
             "must_change_password": "BOOLEAN NOT NULL DEFAULT FALSE",
+            "created_at": "TIMESTAMP WITH TIME ZONE",
         },
         "student": {
             "aadhaar_number": "VARCHAR(12)",
@@ -4992,6 +6147,7 @@ with app.app_context():
             "deleted_by_id": "INTEGER",
             "deletion_reason": "VARCHAR(100)",
             "deletion_note": "TEXT",
+            "current_semester": "VARCHAR(30)",
         },
         "sac_record": {
             "student_photo": "VARCHAR(255)",
@@ -5011,6 +6167,13 @@ with app.app_context():
             "is_archived": "BOOLEAN NOT NULL DEFAULT FALSE",
             "archived_at": "TIMESTAMP WITH TIME ZONE",
             "archived_by_id": "INTEGER",
+            "faculty": "VARCHAR(100)",
+            "class_name": "VARCHAR(100)",
+            "scholarship_scheme_id": "INTEGER",
+            "scholarship_department": "VARCHAR(150)",
+            "reviewed_by_id": "INTEGER",
+            "reviewed_at": "TIMESTAMP WITH TIME ZONE",
+            "rejection_reason": "TEXT",
         },
         "syllabus_subject": {
             "option_label": "VARCHAR(100)",
@@ -5019,6 +6182,7 @@ with app.app_context():
             "marks_obtained": "VARCHAR(20) DEFAULT ''",
             "maximum_marks": "VARCHAR(20) DEFAULT ''",
             "catalog_subject_id": "INTEGER",
+            "class_subject_id": "INTEGER",
             "subject_type": "VARCHAR(20) DEFAULT ''",
             "grade": "VARCHAR(30) DEFAULT ''",
             "result": "VARCHAR(30) DEFAULT ''",
@@ -5043,10 +6207,36 @@ with app.app_context():
             "('Submitted', 'Under Verification', 'Approved', 'Rejected', "
             "'Correction Required', 'Teacher Approved')"
         ))
+        # "Previous Semester Result" needs room for "Not Applicable" (widening keeps all data).
+        if connection.dialect.name == "postgresql":
+            pass_status_length = connection.execute(text(
+                "SELECT character_maximum_length FROM information_schema.columns "
+                "WHERE table_name = 'sac_record' AND column_name = 'pass_status'"
+            )).scalar()
+            if pass_status_length is not None and pass_status_length < 30:
+                connection.execute(text(
+                    "ALTER TABLE sac_record ALTER COLUMN pass_status TYPE VARCHAR(30)"
+                ))
+        # Record which faculty and class each existing card belongs to (only fills blanks).
+        connection.execute(text(
+            "UPDATE sac_record SET faculty = (SELECT student.faculty FROM student "
+            "WHERE student.id = sac_record.student_id) WHERE faculty IS NULL"
+        ))
+        connection.execute(text(
+            "UPDATE sac_record SET class_name = (SELECT student.class_name FROM student "
+            "WHERE student.id = sac_record.student_id) WHERE class_name IS NULL"
+        ))
     USER_EMAIL_INDEX.create(
         bind=db.engine, checkfirst=True
     )
     ensure_sac_record_identity_index()
+    try:
+        seed_scholarship_schemes()
+        if os.getenv("CLASS_TEACHER_LOGINS", "true").strip().lower() != "false":
+            ensure_class_teacher_accounts()
+    except SQLAlchemyError:
+        db.session.rollback()
+        app.logger.exception("Could not seed scholarship schemes or class teacher logins.")
 
 
 def ensure_local_admin(reset_passwords=True):

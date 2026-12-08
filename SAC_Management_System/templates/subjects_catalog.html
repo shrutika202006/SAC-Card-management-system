@@ -5,13 +5,13 @@
 <section class="form-card subject-picker">
     <div class="page-heading">
         <div>
-            <span class="eyebrow">{{ record.academic_year }} · {{ record.semester }}</span>
+            <span class="eyebrow">{{ record.academic_year }} · {{ record.semester|sem_label }}</span>
             <h2>Subjects Offered</h2>
             <p>{{ record.student.class_name }} · {{ record.student.faculty }} — as per the official SPPU syllabus ({{ offering.pattern.name }}).</p>
         </div>
     </div>
 
-    <form method="post">
+    <form method="post">{{ csrf_field() }}
         <h3 class="picker-heading">{{ icon('check', 18) }} Compulsory subjects <small>added automatically</small></h3>
         <div class="table-wrap">
             <table class="subject-table readonly-subjects">

@@ -29,8 +29,138 @@ document.addEventListener("DOMContentLoaded", () => {
         facultySelect.addEventListener("change", () => {
             classSelect.dataset.currentClass = "";
             updateClasses();
+            classSelect.dispatchEvent(new Event("change"));
         });
         updateClasses();
+    }
+
+    // Semester dropdown: only the two semesters of the chosen year (FY: I-II, SY: III-IV ...).
+    const rebuildSemesters = (semesterSelect, className) => {
+        let map = {};
+        try {
+            map = JSON.parse(semesterSelect.dataset.classSemesters || "{}");
+        } catch (error) {
+            return;
+        }
+        const current = semesterSelect.value || semesterSelect.dataset.currentSemester || "";
+        const options = map[className] || [];
+        semesterSelect.replaceChildren();
+        const placeholder = document.createElement("option");
+        placeholder.value = "";
+        placeholder.textContent = className ? "Choose semester" : "Choose class first";
+        semesterSelect.appendChild(placeholder);
+        options.forEach(([value, label]) => {
+            const option = document.createElement("option");
+            option.value = value;
+            option.textContent = label;
+            option.selected = value === current;
+            semesterSelect.appendChild(option);
+        });
+    };
+    const semesterSelect = document.querySelector("#semester[data-class-semesters]");
+    if (semesterSelect && classSelect && !semesterSelect.hasAttribute("data-student-semesters")) {
+        classSelect.addEventListener("change", () => {
+            semesterSelect.dataset.currentSemester = "";
+            rebuildSemesters(semesterSelect, classSelect.value);
+            semesterSelect.dispatchEvent(new Event("change"));
+        });
+        rebuildSemesters(semesterSelect, classSelect.value);
+    }
+    const studentSelect = document.querySelector("#student_id");
+    const studentSemesters = document.querySelector("[data-student-semesters]");
+    if (studentSelect && studentSemesters) {
+        const syncStudentSemesters = () => {
+            const option = studentSelect.selectedOptions[0];
+            if (option && option.dataset.class) {
+                rebuildSemesters(studentSemesters, option.dataset.class);
+            }
+        };
+        studentSelect.addEventListener("change", syncStudentSemesters);
+        syncStudentSemesters();
+    }
+
+    // Category-wise MahaDBT scholarship dropdown.
+    const scholarshipField = document.querySelector("[data-scholarship-field]");
+    if (scholarshipField) {
+        const form = scholarshipField.closest("form");
+        const schemeSelect = scholarshipField.querySelector("#scholarship_scheme");
+        const otherLabel = scholarshipField.querySelector("[data-scholarship-other]");
+        const otherInput = scholarshipField.querySelector("#scholarship_other");
+        const description = scholarshipField.querySelector("[data-scheme-description]");
+        const categorySelect = form.querySelector("#category");
+        const appliedSelect = form.querySelector("#scholarship_applied");
+        let categoryKeys = {};
+        try {
+            categoryKeys = JSON.parse(scholarshipField.querySelector("[data-category-keys]").textContent);
+        } catch (error) {
+            categoryKeys = {};
+        }
+        const filterSchemes = () => {
+            const key = categoryKeys[categorySelect ? categorySelect.value : ""] || "";
+            schemeSelect.querySelectorAll("option[data-categories]").forEach(option => {
+                const allowed = option.dataset.categories.split(",");
+                const visible = allowed.includes("ALL") || (key && allowed.includes(key));
+                option.hidden = !visible;
+                option.disabled = !visible;
+                if (!visible && option.selected) {
+                    schemeSelect.value = "";
+                }
+            });
+            schemeSelect.querySelectorAll("optgroup").forEach(group => {
+                group.hidden = !Array.from(group.children).some(option => !option.hidden);
+            });
+        };
+        const updateScholarship = () => {
+            const notApplied = appliedSelect && appliedSelect.value === "No";
+            if (notApplied) {
+                schemeSelect.value = "na";
+            }
+            schemeSelect.disabled = notApplied;
+            const isOther = schemeSelect.value === "other" && !notApplied;
+            otherLabel.hidden = !isOther;
+            otherInput.required = isOther;
+            const selected = schemeSelect.selectedOptions[0];
+            description.textContent = selected && selected.title ? selected.title : "";
+        };
+        categorySelect?.addEventListener("change", () => { filterSchemes(); updateScholarship(); });
+        appliedSelect?.addEventListener("change", updateScholarship);
+        schemeSelect.addEventListener("change", updateScholarship);
+        form.addEventListener("submit", () => { schemeSelect.disabled = false; });
+        filterSchemes();
+        updateScholarship();
+    }
+
+    // NSS / NCC / Earn & Learn / Clubs: "None" clears the others; "Other" asks for a name.
+    const activities = document.querySelector("[data-activities]");
+    if (activities) {
+        const noneBox = activities.querySelector("[data-activity-none]");
+        const otherBox = activities.querySelector("[data-activity-other]");
+        const otherField = activities.querySelector("[data-activities-other-field]");
+        const otherInput = otherField.querySelector("input");
+        const boxes = activities.querySelectorAll('input[type="checkbox"]');
+        const update = changed => {
+            if (changed === noneBox && noneBox.checked) {
+                boxes.forEach(box => { if (box !== noneBox) box.checked = false; });
+            } else if (changed && changed !== noneBox && changed.checked) {
+                noneBox.checked = false;
+            }
+            otherField.hidden = !otherBox.checked;
+            otherInput.required = otherBox.checked;
+        };
+        boxes.forEach(box => box.addEventListener("change", () => update(box)));
+        update(null);
+    }
+
+    // Hostel name / rector are only needed for ADT or private hostel students.
+    const hostelSelect = document.querySelector("#hostel_type");
+    if (hostelSelect) {
+        const details = document.querySelectorAll("[data-hostel-detail]");
+        const updateHostel = () => {
+            const living = hostelSelect.value && hostelSelect.value !== "Up Down";
+            details.forEach(detail => { detail.hidden = !living; });
+        };
+        hostelSelect.addEventListener("change", updateHostel);
+        updateHostel();
     }
     const gradeConverter = document.querySelector("[data-grade-converter]");
     if (gradeConverter) {
@@ -867,6 +997,10 @@ document.addEventListener("DOMContentLoaded", () => {
                 const response = await fetch(`${syllabusPreview.dataset.url}?${params}`, { headers: { Accept: "application/json" } });
                 const data = await response.json();
                 syllabusPreview.hidden = false;
+                if (data.status === "class") {
+                    syllabusPreview.innerHTML = `<h4>Subjects set by your class teacher</h4><ul>${data.subjects.map(line).join("")}</ul><p class="muted">These subjects are added to your SAC card automatically.</p>`;
+                    return;
+                }
                 if (data.status !== "published") {
                     syllabusPreview.innerHTML = `<p class="pending"><strong>Pending Syllabus Verification</strong> — the official subjects for this class and semester are not published yet. You can still create the card.</p>`;
                     return;

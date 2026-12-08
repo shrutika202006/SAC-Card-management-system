@@ -27,13 +27,13 @@
             <p class="field-error" role="alert">{{ field_errors.form }}</p>
             {% endif %}
             {% if students %}
-            <form method="post" action="{{ url_for('admin_new_sac') }}">
+            <form method="post" action="{{ url_for('admin_new_sac') }}">{{ csrf_field() }}
                 <label for="student_id">Student *
                     <select id="student_id" name="student_id" required
                         {% if field_errors.get('student_id') %}class="field-invalid" aria-invalid="true" aria-describedby="student-error"{% endif %}>
                         <option value="">Choose student</option>
                         {% for student in students %}
-                        <option value="{{ student.id }}"
+                        <option value="{{ student.id }}" data-class="{{ student.class_name or '' }}"
                             {{ "selected" if form_values.get('student_id') == student.id|string else "" }}>
                             {{ student.name or student.user.username }} · {{ student.class_name or 'Class not set' }}
                         </option>
@@ -54,13 +54,14 @@
                     {% if field_errors.get('academic_year') %}<small id="academic-year-error" class="field-error" role="alert">{{ field_errors.academic_year }}</small>{% endif %}
                 </label>
                 <label for="semester">Semester *
-                    <select id="semester" name="semester" required
+                    <select id="semester" name="semester" required data-student-semesters
+                        data-class-semesters='{{ class_semester_options|tojson }}' 
                         {% if field_errors.get('semester') %}class="field-invalid" aria-invalid="true" aria-describedby="semester-error"{% endif %}>
                         <option value="">Choose semester</option>
                         {% for semester in semesters %}
                         <option value="{{ semester }}"
                             {{ "selected" if form_values.get('semester') == semester else "" }}>
-                            {{ semester }}
+                            {{ semester|sem_label }}
                         </option>
                         {% endfor %}
                     </select>

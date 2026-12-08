@@ -59,7 +59,7 @@
 
             <section class="card ws-panel">
                 <div class="ws-panel-head"><h3>New pattern</h3></div>
-                <form method="post" class="stack-form">
+                <form method="post" class="stack-form">{{ csrf_field() }}
                     <label>Pattern name
                         <input name="name" maxlength="120" placeholder="e.g. NEP 2024 Pattern" required>
                     </label>

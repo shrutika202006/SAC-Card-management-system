@@ -3,7 +3,7 @@
 {% block content %}
 <section class="form-card narrow">
     <h2>Create New SAC Card</h2>
-    <form method="post">
+    <form method="post">{{ csrf_field() }}
         <label for="faculty">Faculty / Stream *
             <select id="faculty" name="faculty" required>
                 <option value="">Choose faculty</option>
@@ -33,15 +33,14 @@
         </label>
         <label for="semester">Semester *
             <select id="semester" name="semester" required data-required-message="Please choose a valid semester."
+                data-class-semesters='{{ class_semester_options|tojson }}' data-current-semester="{{ form_values.get('semester', '') }}"
                 {% if field_errors.get('semester') %}class="field-invalid" aria-invalid="true" aria-describedby="semester-error"{% endif %}>
                 <option value="">Choose semester</option>
-                {% for semester in semesters %}
-                <option value="{{ semester }}"
-                    {{ "selected" if form_values.get('semester')==semester else "" }}>
-                    {{ semester }}
-                </option>
+                {% for value, label in class_semester_options.get(form_values.get('class_name', logged_user.student.class_name), []) %}
+                <option value="{{ value }}" {{ "selected" if form_values.get('semester')==value else "" }}>{{ label }}</option>
                 {% endfor %}
             </select>
+            <small class="muted">Only the two semesters of your selected year are shown (FY: I–II, SY: III–IV, TY: V–VI, Fourth Year: VII–VIII).</small>
             {% if field_errors.get('semester') %}<small id="semester-error" class="field-error" role="alert">{{ field_errors.semester }}</small>{% endif %}
         </label>
         <div class="syllabus-preview" data-syllabus-preview data-url="{{ url_for('syllabus_api') }}" aria-live="polite" hidden></div>

@@ -14,7 +14,7 @@
                 {% if logged_user.role == 'admin' %}
                 <a class="btn" href="{{ url_for('admin_new_sac', student_id=student.id) }}">Create New SAC Card</a>
                 {% endif %}
-                <form method="post" action="{{ url_for('staff_password_requests') }}" class="inline-form">
+                <form method="post" action="{{ url_for('staff_password_requests') }}" class="inline-form">{{ csrf_field() }}
                     <input type="hidden" name="user_id" value="{{ student.user.id }}">
                     <button class="btn secondary" name="action" value="reset" onclick="return confirm('Give this student a new temporary password?')">Reset password</button>
                 </form>
@@ -64,7 +64,7 @@
                         <tr>
                             <td>SAC-{{ record.academic_year|replace('-', '') }}-{{ "%05d"|format(record.id) }}</td>
                             <td>{{ record.academic_year }}</td>
-                            <td>{{ record.semester }}</td>
+                            <td>{{ record.semester|sem_label }}</td>
                             <td>{{ record.category or '—' }}</td>
                             <td>{{ record.created_at.strftime('%d %b %Y') if record.created_at else '—' }}</td>
                             <td><span class="badge status-{{ record.status|lower|replace(' ', '-') }}">{{ status_labels.get(record.status, record.status) }}</span></td>

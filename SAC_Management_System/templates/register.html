@@ -4,7 +4,7 @@
 <section class="form-card narrow">
     <span class="eyebrow">STUDENT ACCESS</span>
     <h2>Student Registration</h2>
-    <form method="post" class="registration-form">
+    <form method="post" class="registration-form">{{ csrf_field() }}
         <label>Student Full Name
             <input name="name" autocomplete="name" maxlength="150" required>
         </label>
