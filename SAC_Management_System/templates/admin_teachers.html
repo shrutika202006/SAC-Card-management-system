@@ -24,9 +24,16 @@
         <section class="temp-password-card" role="alert">
             <span class="temp-icon">{{ icon('key', 22) }}</span>
             <div>
+                {% if temporary.list %}
+                <strong>One-time passwords for the new logins</strong>
+                <div class="table-wrap"><table class="admin-table compact-table" data-copy>
+                    {% for name, password in temporary.list %}<tr><td>{{ name }}</td><td><code>{{ password }}</code></td></tr>{% endfor %}
+                </table></div>
+                {% else %}
                 <strong>Temporary password for {{ temporary.username }}</strong>
                 <code class="temp-password" data-copy>{{ temporary.password }}</code>
-                <p>Shown only once. The teacher must set a new password at the next login.</p>
+                {% endif %}
+                <p>Shown only once — note it now and give it to the teacher privately. The teacher must set a new password at the first login.</p>
             </div>
             <button class="tool-btn" type="button" data-copy-button>Copy</button>
         </section>
@@ -37,7 +44,7 @@
                 <h3>Staff logins</h3>
                 <span class="muted">{{ accounts|length }} account(s)</span>
             </div>
-            <p class="muted">New class logins use the initial password <code>username123</code> (for example <code>fybcssac</code> / <code>fybcssac123</code>) and must change it at first login.</p>
+            <p class="muted">Each class login gets a random one-time password (shown once to the admin). The teacher must change it at the first login. Use "Reset password" to issue a new one.</p>
             <div class="table-wrap">
                 <table class="admin-table compact-table">
                     <thead><tr><th>Username</th><th>Role</th><th>Faculty</th><th>Class / Year</th><th>Students</th><th>Status</th><th>Actions</th></tr></thead>

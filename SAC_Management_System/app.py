@@ -173,7 +173,9 @@ app.config["SECRET_KEY"] = SECRET_KEY or secrets.token_urlsafe(48)
 app.config["MAX_CONTENT_LENGTH"] = 40 * 1024 * 1024
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
-app.config["SESSION_COOKIE_SECURE"] = IS_PRODUCTION
+# Vercel always serves HTTPS, so the login cookie is sent over HTTPS only there too.
+app.config["SESSION_COOKIE_SECURE"] = IS_PRODUCTION or bool(os.getenv("VERCEL"))
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=8)
 app.config["PREFERRED_URL_SCHEME"] = "https" if IS_PRODUCTION else "http"
 app.config["DEBUG"] = False
 
@@ -464,6 +466,9 @@ class User(db.Model):
     is_active = db.Column(db.Boolean, nullable=False, default=True)
     must_change_password = db.Column(db.Boolean, nullable=False, default=False)
     created_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    # Brute-force protection: wrong passwords in a row and the lock end time.
+    failed_login_count = db.Column(db.Integer, nullable=False, default=0)
+    locked_until = db.Column(db.DateTime(timezone=True), nullable=True)
 
     student = db.relationship(
         "Student",
@@ -1535,8 +1540,12 @@ def class_teacher_username(class_name):
 
 
 def class_teacher_initial_password(class_name):
-    """Initial password, e.g. fybcssac123. Teachers must change it at first login."""
-    return class_teacher_username(class_name) + "123"
+    """Random one-time password; the teacher must change it at first login.
+
+    (A guessable pattern such as username + 123 would let anyone take over an
+    account before its teacher logs in, because the code is public.)
+    """
+    return generate_temporary_password()
 
 
 CLASS_TEACHER_ACCOUNTS = tuple(
@@ -1550,14 +1559,14 @@ def ensure_class_teacher_accounts():
     """Create the missing class teacher logins (one per faculty and year).
 
     Existing accounts are never changed: their passwords, status and data stay as they are.
-    Returns the usernames that were created.
+    Returns {username: one-time password} for the accounts that were created.
     """
     usernames = [username for _, _, username in CLASS_TEACHER_ACCOUNTS]
     existing = {
         user.username: user
         for user in User.query.filter(User.username.in_(usernames)).all()
     }
-    created = []
+    created = {}
     now = datetime.now(timezone.utc)
     for faculty, class_name, username in CLASS_TEACHER_ACCOUNTS:
         account = existing.get(username)
@@ -1565,9 +1574,10 @@ def ensure_class_teacher_accounts():
             if account.role != "teacher":
                 app.logger.warning("Class teacher login %s skipped: the username belongs to a %s account.", username, account.role)
             continue
+        password = class_teacher_initial_password(class_name)
         db.session.add(User(
             username=username,
-            password_hash=generate_password_hash(class_teacher_initial_password(class_name)),
+            password_hash=generate_password_hash(password),
             role="teacher",
             assigned_faculty=faculty,
             assigned_class_name=class_name,
@@ -1576,14 +1586,14 @@ def ensure_class_teacher_accounts():
             must_change_password=True,
             created_at=now,
         ))
-        created.append(username)
+        created[username] = password
     if created:
         try:
             db.session.commit()
         except IntegrityError:
             # Another server instance created them at the same moment.
             db.session.rollback()
-            return []
+            return {}
     return created
 
 
@@ -1791,6 +1801,17 @@ def save_uploaded_image(upload, kind="photo"):
     return filename
 
 
+@app.after_request
+def security_headers(response):
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(self), microphone=(), geolocation=()")
+    if session.get("user_id"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
+
 @app.errorhandler(413)
 def upload_too_large(_error):
     flash("The uploaded file is too large. Choose a photo smaller than 15 MB.", "error")
@@ -1890,6 +1911,33 @@ def register():
     return render_template("register.html")
 
 
+LOGIN_MAX_FAILURES = 5
+LOGIN_LOCK_MINUTES = 15
+LOCKED_MESSAGE = f"Too many wrong passwords. This account is locked for {LOGIN_LOCK_MINUTES} minutes. Try again later."
+
+
+def login_is_locked(user):
+    return bool(user and user.locked_until and as_utc(user.locked_until) > datetime.now(timezone.utc))
+
+
+def record_login_failure(user):
+    if not user:
+        return
+    user.failed_login_count = (user.failed_login_count or 0) + 1
+    if user.failed_login_count >= LOGIN_MAX_FAILURES:
+        user.locked_until = datetime.now(timezone.utc) + timedelta(minutes=LOGIN_LOCK_MINUTES)
+        user.failed_login_count = 0
+        app.logger.warning("Login locked for %s after repeated wrong passwords.", user.username)
+    db.session.commit()
+
+
+def record_login_success(user):
+    if user.failed_login_count or user.locked_until:
+        user.failed_login_count = 0
+        user.locked_until = None
+        db.session.commit()
+
+
 @app.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
@@ -1917,18 +1965,22 @@ def login():
                 "This student profile has been deleted by authorized college staff. Contact the college office for assistance.",
                 "error",
             )
+        elif login_is_locked(user):
+            flash(LOCKED_MESSAGE, "error")
         elif (
             user
             and user.is_active
             and user.role == "student"
             and check_password_hash(user.password_hash, password)
         ):
+            record_login_success(user)
             session.clear()
             session["user_id"] = user.id
             flash("Login successful.", "success")
             return redirect(url_for("profile"))
-
-        flash("Invalid email or password.", "error")
+        else:
+            record_login_failure(user if user and user.role == "student" else None)
+            flash("Invalid email or password.", "error")
 
     return render_template("login.html", teacher_mode=False)
 
@@ -2380,11 +2432,17 @@ def teacher_login():
             if request.endpoint == "admin_login"
             else user.role == "teacher"
         ) if user else False
+        if role_allowed and login_is_locked(user):
+            flash(LOCKED_MESSAGE, "error")
+            return render_template(
+                "login.html", teacher_mode=True, admin_mode=request.endpoint == "admin_login",
+            )
         if (
             role_allowed
             and user.is_active
             and check_password_hash(user.password_hash, password)
         ):
+            record_login_success(user)
             session.clear()
             session["user_id"] = user.id
             flash("Login successful.", "success")
@@ -2392,6 +2450,8 @@ def teacher_login():
                 url_for("admin_dashboard" if user.role == "admin" else "teacher_dashboard")
             )
 
+        if role_allowed:
+            record_login_failure(user)
         flash(
             "Invalid admin username or password."
             if request.endpoint == "admin_login"
@@ -5679,25 +5739,27 @@ def admin_teachers():
         action = request.form.get("action", "")
         if action == "create_missing":
             created = ensure_class_teacher_accounts()
-            flash(
-                f"{len(created)} class teacher login(s) created." if created
-                else "All class teacher logins already exist.",
-                "success",
-            )
-            return redirect(url_for("admin_teachers"))
-        account = db.session.get(User, request.form.get("user_id", type=int))
-        if (
+            if not created:
+                flash("All class teacher logins already exist.", "success")
+                return redirect(url_for("admin_teachers"))
+            temporary = {"list": sorted(created.items())}
+        account = None if temporary else db.session.get(User, request.form.get("user_id", type=int))
+        if temporary:
+            pass
+        elif (
             not account or account.role not in {"teacher", "admin"} or account.id == user.id
             or not (staff_sees_all_classes(user) or staff_can_manage_class(
                 user, account.assigned_faculty, account.assigned_class_name))
         ):
             abort(404)
-        if action == "toggle":
+        if action == "create_missing":
+            pass  # the new one-time passwords are shown below
+        elif action == "toggle":
             account.is_active = not account.is_active
             db.session.commit()
             flash(f"{account.username} is now {'active' if account.is_active else 'inactive'}.", "success")
             return redirect(url_for("admin_teachers"))
-        if action == "reset":
+        elif action == "reset":
             password = generate_temporary_password()
             account.password_hash = generate_password_hash(password)
             account.must_change_password = True
@@ -6133,6 +6195,8 @@ with app.app_context():
             "is_active": "BOOLEAN NOT NULL DEFAULT TRUE",
             "must_change_password": "BOOLEAN NOT NULL DEFAULT FALSE",
             "created_at": "TIMESTAMP WITH TIME ZONE",
+            "failed_login_count": "INTEGER NOT NULL DEFAULT 0",
+            "locked_until": "TIMESTAMP WITH TIME ZONE",
         },
         "student": {
             "aadhaar_number": "VARCHAR(12)",
@@ -6254,13 +6318,17 @@ def ensure_local_admin(reset_passwords=True):
                 account = User(username=username, role=role)
                 db.session.add(account)
                 account.password_hash = generate_password_hash(password)
+                account.must_change_password = False
             elif reset_passwords:
                 account.password_hash = generate_password_hash(password)
+                account.must_change_password = False
+            elif not account.is_active:
+                print(f"Local {role} '{username}' is deactivated; left unchanged.")
+                continue
             account.assigned_faculty = ALL_CLASSES
             account.assigned_class_name = ALL_CLASSES
             account.assigned_academic_year = None
             account.is_active = True
-            account.must_change_password = False
             print(f"Local {role} login -> username: {username}  password: {password}")
         db.session.commit()
         print("Admin: /admin/login   Teacher: /teacher/login")

@@ -2257,7 +2257,7 @@ class ClassWiseTeacherFeatureTests(WorkflowFixture, unittest.TestCase):
         client = sac.app.test_client()
         response = client.post(
             "/admin/login" if admin else "/teacher/login",
-            data={"username": username, "password": password or f"{username}123"},
+            data={"username": username, "password": password or self.created_logins[username]},
         )
         return client, response
 
@@ -2266,7 +2266,7 @@ class ClassWiseTeacherFeatureTests(WorkflowFixture, unittest.TestCase):
         client, response = self.staff_login(username)
         self.assertEqual(response.status_code, 302, username)
         client.post("/admin/change-password", data={
-            "current_password": f"{username}123",
+            "current_password": self.created_logins[username],
             "new_password": "Teacher-Secure-2026",
             "confirm_password": "Teacher-Secure-2026",
         })
@@ -2283,7 +2283,8 @@ class ClassWiseTeacherFeatureTests(WorkflowFixture, unittest.TestCase):
         self.assertEqual(len(expected), 22)
         self.assertEqual(set(self.created_logins), expected)
         with sac.app.app_context():
-            self.assertEqual(sac.ensure_class_teacher_accounts(), [])  # no duplicates
+            self.assertEqual(sac.ensure_class_teacher_accounts(), {})  # no duplicates
+            self.assertEqual(len(set(self.created_logins.values())), 22)  # random, not username+123
             for faculty, class_name, username in sac.CLASS_TEACHER_ACCOUNTS:
                 account = sac.User.query.filter_by(username=username).one()
                 self.assertEqual((account.role, account.assigned_faculty, account.assigned_class_name),
@@ -2634,19 +2635,42 @@ class ClassWiseTeacherFeatureTests(WorkflowFixture, unittest.TestCase):
         sac.app.config["CSRF_ENABLED"] = True
         try:
             client = sac.app.test_client()
-            blocked = client.post("/teacher/login", data={"username": "fybcssac", "password": "fybcssac123"})
+            password = self.created_logins["fybcssac"]
+            blocked = client.post("/teacher/login", data={"username": "fybcssac", "password": password})
             self.assertEqual(blocked.status_code, 303)
             with client.session_transaction() as flask_session:
                 self.assertNotIn("user_id", flask_session)
             page = client.get("/teacher/login").get_data(as_text=True)
             token = page.split('name="csrf_token" value="', 1)[1].split('"', 1)[0]
             allowed = client.post("/teacher/login", data={
-                "username": "fybcssac", "password": "fybcssac123", "csrf_token": token,
+                "username": "fybcssac", "password": password, "csrf_token": token,
             })
             self.assertEqual(allowed.status_code, 302)
             self.assertIn("/teacher/dashboard", allowed.location)
         finally:
             sac.app.config["CSRF_ENABLED"] = False
+
+    def test_repeated_wrong_passwords_lock_the_account(self):
+        for attempt in range(5):
+            _, response = self.staff_login("sybcssac", "wrong-password")
+            self.assertIn(b"Invalid teacher username or password.", response.data)
+        _, locked = self.staff_login("sybcssac")  # even the right password is refused while locked
+        self.assertEqual(locked.status_code, 200)
+        self.assertIn(b"locked for 15 minutes", locked.data)
+        with sac.app.app_context():
+            account = sac.User.query.filter_by(username="sybcssac").one()
+            account.locked_until = sac.datetime.now(sac.timezone.utc) - sac.timedelta(seconds=1)
+            sac.db.session.commit()
+        _, unlocked = self.staff_login("sybcssac")
+        self.assertEqual(unlocked.status_code, 302)
+        student = sac.app.test_client()
+        for attempt in range(5):
+            student.post("/login", data={"email": "fybsc@example.edu", "password": "nope"})
+        locked_student = student.post("/login", data={"email": "fybsc@example.edu", "password": self.PASSWORD})
+        self.assertIn(b"locked for 15 minutes", locked_student.data)
+        home = sac.app.test_client().get("/")
+        self.assertEqual(home.headers.get("X-Frame-Options"), "DENY")
+        self.assertEqual(home.headers.get("X-Content-Type-Options"), "nosniff")
 
     def test_header_uses_correct_college_name_and_location(self):
         home = sac.app.test_client().get("/").get_data(as_text=True)

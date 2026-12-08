@@ -66,8 +66,9 @@ App बंद करायचा: त्या काळ्या window मध�
 
 ### Class-wise Teacher Logins (22) — प्रत्येक teacher ला फक्त स्वतःचा वर्ग दिसतो
 
-Login page: `/teacher/login`. पहिला password = **username + 123** (उदा. `fybcssac` / `fybcssac123`).
-पहिल्या login ला नवीन password (किमान 12 अक्षरे) ठेवावा लागतो.
+Login page: `/teacher/login`. पहिला password **random** असतो आणि तो फक्त Admin ला दिसतो
+(Admin → **Teacher Accounts** → Reset password). पहिल्या login ला teacher नवीन password (किमान 12 अक्षरे) ठेवतो.
+⚠️ Passwords कधीही या guide मध्ये किंवा GitHub वर लिहू नका — हा repo public आहे.
 
 | Faculty | FY | SY | TY | Fourth Year |
 |---|---|---|---|---|
@@ -158,9 +159,11 @@ Push केल्यावर 1–2 मिनिटांत **live site आप�
 
 | कोण | Username / Email | Password |
 |---|---|---|
-| Admin | `admin` | `admin@123` |
-| Teacher (सगळे वर्ग) | `teacher` | `teacher@123` |
-| Class teacher | भाग 4 मधील 22 usernames | username + `123` (पहिल्यांदा) |
+| Admin | `admin` | Admin ने स्वतः ठेवलेला (कुठेही लिहू नका) |
+| Teacher (सगळे वर्ग) | `teacher` | Admin कडून मिळालेला, पहिल्या login ला बदलायचा |
+| Class teacher | भाग 4 मधील 22 usernames | Admin कडून मिळालेला, पहिल्या login ला बदलायचा |
+
+5 वेळा चुकीचा password टाकल्यास ते account 15 मिनिटे lock होते.
 
 Live site चा data कायमच्या PostgreSQL database मध्ये राहतो.
 
