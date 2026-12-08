@@ -17,7 +17,7 @@
             </div>
         </header>
 
-        <section class="stats-grid" aria-label="Class statistics">
+        <section class="stats-grid stats-4" aria-label="Class statistics">
             <article class="stat-card">
                 <span class="stat-icon">{{ icon('users', 20) }}</span>
                 <span class="stat-label">Students</span>
@@ -124,7 +124,7 @@
                             <td>
                                 <div class="admin-actions">
                                     {% if latest %}
-                                    <a class="mini-btn" href="{{ url_for('admin_application_detail', sac_id=latest.id) }}">{{ 'Review' if latest.status in ['Submitted', 'Under Verification'] else 'View application' }}</a>
+                                    <a class="mini-btn" href="{{ url_for('admin_application_detail', sac_id=latest.id) }}">{{ 'Review' if latest.status in ['Submitted', 'Under Verification'] else 'View' }}</a>
                                     {% endif %}
                                     <a href="{{ url_for('admin_student_detail', student_id=student.id) }}">Profile</a>
                                     <details class="row-edit">

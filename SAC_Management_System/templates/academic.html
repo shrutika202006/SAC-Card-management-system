@@ -275,7 +275,7 @@
             <section class="upload-card">
                 <h3>Upload Student Signature</h3>
                 <p class="muted">JPG, PNG or WEBP, up to 15 MB. Phone photos are resized automatically.</p>
-                <input id="student-signature-upload" type="file" name="student_signature"
+                <input id="student-signature-upload" type="file" name="student_signature" aria-label="Upload student signature"
                     accept="image/*"
                     {% if field_errors.get('student_signature') %}class="field-invalid" aria-invalid="true" aria-describedby="student-signature-error"{% endif %}>
                 {% if field_errors.get('student_signature') %}<small id="student-signature-error" class="field-error" role="alert">{{ field_errors.student_signature }}</small>{% endif %}

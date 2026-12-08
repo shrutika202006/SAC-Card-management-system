@@ -1672,7 +1672,7 @@ code { padding: 2px 6px; border-radius: 4px; background: #EEF2F8; color: var(--o
 .elective-option input:checked + .elective-card::before { border-color: var(--o-navy); background: radial-gradient(circle, var(--o-navy) 45%, #fff 50%); }
 .elective-option input[type="checkbox"]:checked + .elective-card::before { background: var(--o-navy); }
 .elective-option input:focus-visible + .elective-card { outline: 3px solid var(--o-gold); outline-offset: 2px; }
-.pending-syllabus { display: flex; flex-direction: column; gap: 4px; margin: 0 0 18px; padding: 14px 16px; border-left: 4px solid #D08A00; border-radius: 8px; background: #FFF8E8; color: #5B4A1F; font-size: 14px; }
+.pending-syllabus { display: flex; flex-direction: column; gap: 4px; margin: 0 0 18px; padding: 14px 16px; border: 1px solid #F0D79A; border-radius: 8px; background: #FFF8E8; color: #5B4A1F; font-size: 14px; }
 .pending-syllabus strong { color: #8A5300; }
 
 /* live preview on Create New SAC Card */
@@ -1693,7 +1693,7 @@ code { padding: 2px 6px; border-radius: 4px; background: #EEF2F8; color: var(--o
 
 /* ---------- staff-assisted password reset ---------- */
 .nav-count { margin-left: auto; min-width: 20px; padding: 1px 7px; border-radius: 999px; background: var(--o-gold); color: var(--o-navy-deep); font-size: 11.5px; font-weight: 700; text-align: center; }
-.temp-password-card { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 18px; padding: 18px 20px; border: 1px solid #BFE5CB; border-left: 4px solid #1E8A4C; border-radius: 10px; background: #F1FAF4; }
+.temp-password-card { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 18px; padding: 18px 20px; border: 1px solid #BFE5CB; border-radius: 10px; background: #F1FAF4; }
 .temp-password-card > div { flex: 1; display: flex; flex-direction: column; gap: 4px; }
 .temp-password-card p { margin: 6px 0 0; color: #3B4556; font-size: 14px; }
 .temp-icon { display: inline-grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; background: #E5F5EB; color: #1E8A4C; flex-shrink: 0; }
@@ -1711,7 +1711,8 @@ code { padding: 2px 6px; border-radius: 4px; background: #EEF2F8; color: var(--o
 .choice-fieldset > p { margin: 0 0 10px; }
 .choice-grid { display: flex; flex-wrap: wrap; gap: 8px; }
 .choice-pill { position: relative; display: inline-flex !important; align-items: center; gap: 8px; margin: 0 !important; padding: 9px 14px; border: 1px solid var(--o-line); border-radius: 999px; background: #fff; font-weight: 500; cursor: pointer; min-height: 44px; }
-.choice-pill input { width: 18px; height: 18px; margin: 0; accent-color: var(--o-navy); }
+.choice-pill input { width: 18px; height: 18px; min-height: 0; margin: 0; padding: 0; accent-color: var(--o-navy); flex: none; }
+.form-grid .choice-pill, .choice-grid .choice-pill { flex-direction: row !important; align-items: center !important; width: auto; }
 .choice-pill:has(input:checked) { border-color: var(--o-navy); background: #EEF2F8; color: var(--o-navy); }
 .choice-fieldset label[data-activities-other-field] { margin-top: 12px; }
 .scholarship-field { display: grid; gap: 10px; }
@@ -1748,4 +1749,179 @@ code { padding: 2px 6px; border-radius: 4px; background: #EEF2F8; color: var(--o
     .teacher-filters select, .subject-scope select { width: 100%; min-width: 0; }
     .row-edit-form, .row-edit-form.wide { min-width: 0; width: min(92vw, 420px); }
     .choice-pill { flex: 1 1 calc(50% - 8px); }
+}
+
+/* ==========================================================
+   System layer — shared tokens and the mobile/touch floor.
+   Loaded last so every page follows the same sizes.
+========================================================== */
+:root {
+    --o-success: #17663A;
+    --o-success-soft: #E7F6EC;
+    --o-warning: #8A5300;
+    --o-warning-soft: #FFF5E0;
+    --o-danger: #A3202F;
+    --o-danger-soft: #FCEBEC;
+    --o-space-1: 4px;
+    --o-space-2: 8px;
+    --o-space-3: 12px;
+    --o-space-4: 16px;
+    --o-space-5: 24px;
+    --o-space-6: 32px;
+    --o-control-h: 44px;
+    --o-ease: cubic-bezier(.2, .8, .2, 1);
+}
+
+/* The hidden attribute always wins over component display rules. */
+[hidden] { display: none !important; }
+::selection { background: #F3E3B5; color: var(--o-navy-deep); }
+html { -webkit-text-size-adjust: 100%; accent-color: var(--o-navy); }
+td, .stat-value { font-variant-numeric: tabular-nums; }
+
+/* Form controls: 16px text so phones never zoom on focus; one control height everywhere. */
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]),
+select,
+textarea {
+    font-size: 16px !important;
+    caret-color: var(--o-navy);
+}
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]),
+select { min-height: var(--o-control-h); }
+input[type="file"] { min-height: var(--o-control-h); padding: 8px; font-size: 15px; }
+
+/* Buttons share one height; hover and press respond quickly but quietly. */
+.btn, .tool-btn, .mini-btn {
+    min-height: 40px;
+    transition: background-color .18s var(--o-ease), border-color .18s var(--o-ease), box-shadow .18s var(--o-ease), transform .12s var(--o-ease);
+}
+.btn { min-height: var(--o-control-h); }
+.mini-btn, .tool-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; line-height: 1.2; }
+.btn:active, .tool-btn:active, .mini-btn:active { transform: translateY(1px); }
+.btn[aria-busy="true"], .btn.is-submitting { opacity: .75; cursor: progress; }
+
+@media (max-width: 760px), (pointer: coarse) {
+    .tool-btn, .mini-btn, .row-edit > summary { min-height: var(--o-control-h); }
+    .app-link, .app-logout, .app-brand { min-height: var(--o-control-h); }
+    .toast-close { min-width: var(--o-control-h); min-height: var(--o-control-h); }
+    .admin-sidebar a { min-height: var(--o-control-h); }
+    .slider-control { width: var(--o-control-h); height: var(--o-control-h); }
+    .footer-website, .forgot-link a { display: inline-flex; align-items: center; min-height: var(--o-control-h); }
+}
+
+/* Page headings: stack cleanly on phones. */
+@media (max-width: 760px) {
+    .page-heading { flex-direction: column; align-items: stretch; }
+    .page-heading > div { width: 100%; }
+    .page-heading > .badge { align-self: flex-start; }
+}
+
+/* Filter bars: a real grid instead of wrapped flex (flex-basis turns into height in a column). */
+.teacher-filters, .subject-scope { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); align-items: end; gap: 12px; }
+.teacher-filters .search-field { grid-column: span 2; }
+.teacher-filters > *, .subject-scope > * { flex: none; min-width: 0; }
+.teacher-filters select, .subject-scope select { width: 100%; min-width: 0; }
+.teacher-filters .btn, .teacher-filters .tool-btn { justify-content: center; }
+.stats-grid.stats-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 1100px) { .stats-grid.stats-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* The teacher list fits a laptop screen without sideways scrolling, so Actions stay visible. */
+@media (min-width: 901px) {
+    .admin-table.teacher-table { min-width: 0; table-layout: fixed; width: 100%; }
+    .teacher-table th:nth-child(2) { width: auto; }
+    .teacher-table th:nth-child(3) { width: 13%; }
+    .teacher-table th:nth-child(4) { width: 15%; }
+    .teacher-table th:nth-child(5) { width: 13%; }
+    .teacher-table th:nth-child(6) { width: 11%; }
+    .teacher-table th:nth-child(7) { width: 15%; }
+    .teacher-table td { overflow-wrap: anywhere; }
+    .admin-table.teacher-table td { white-space: normal !important; }
+    .teacher-table td:first-child, .teacher-table th:first-child { width: 64px; }
+    .teacher-table th:last-child, .teacher-table td:last-child { width: 132px; }
+    .teacher-table .admin-actions { flex-direction: column; align-items: stretch; gap: 6px; min-width: 0; }
+    .teacher-table .admin-actions > a:not(.mini-btn) { text-align: center; }
+    .teacher-table .row-edit > summary { width: 100%; }
+}
+@media (max-width: 760px) {
+    .teacher-filters .search-field { grid-column: 1 / -1; }
+    .teacher-filters { grid-template-columns: 1fr 1fr; }
+    .subject-scope { grid-template-columns: 1fr; }
+    .ws-panel-head { flex-wrap: wrap; row-gap: 2px; }
+    .ws-panel-head > .muted { flex-basis: 100%; }
+    .teacher-filters .btn, .teacher-filters .tool-btn, .subject-scope .btn { grid-column: 1 / -1; width: 100%; }
+}
+
+/* Data tables become labelled cards on phones and tablets (labels come from the header, see main.js). */
+@media (max-width: 900px) {
+    .table-wrap:has(.admin-table) { overflow: visible; border: 0; background: transparent; box-shadow: none; }
+    .admin-table { min-width: 0 !important; width: 100%; border: 0; }
+    .admin-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+    .admin-table, .admin-table tbody, .admin-table tr, .admin-table td { display: block; }
+    .admin-table tr {
+        margin: 0 0 12px;
+        padding: 8px 14px;
+        border: 1px solid var(--o-line);
+        border-radius: var(--o-radius-lg);
+        background: var(--o-surface);
+        box-shadow: var(--o-shadow);
+    }
+    .admin-card:has(> .table-wrap .admin-table) { padding: 0; border: 0; background: transparent; box-shadow: none; }
+    .admin-card:has(> .table-wrap .admin-table) > :not(.table-wrap) { margin-left: 0; margin-right: 0; }
+    .admin-table td {
+        position: relative;
+        min-height: 40px;
+        padding: 9px 0 9px calc(36% + 10px);
+        border: 0;
+        border-top: 1px solid var(--o-line-soft);
+        white-space: normal !important;
+        overflow-wrap: anywhere;
+        text-align: left;
+    }
+    .admin-table td:first-child { border-top: 0; }
+    .admin-table td[data-label]::before {
+        position: absolute;
+        top: 9px;
+        left: 0;
+        width: 36%;
+        content: attr(data-label);
+        color: var(--o-muted);
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: .04em;
+        text-transform: uppercase;
+        padding-top: 2px;
+    }
+    .admin-table td:not([data-label]), .admin-table td.empty-cell, .admin-table td[colspan] { padding-left: 0; }
+    .admin-table td .badge { display: inline-flex; width: auto; }
+    .admin-table td small { display: block; }
+    .admin-table .tag { white-space: normal; overflow-wrap: anywhere; }
+    .actions-inline { display: grid; grid-template-columns: 1fr; gap: 10px; width: 100%; }
+    .actions-inline .btn { justify-content: center; }
+    .admin-table td.select-col { display: flex; justify-content: flex-end; }
+    .admin-table td.select-col input { width: 22px; height: 22px; }
+    .admin-table .admin-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .admin-table .admin-actions form { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
+    .admin-table .admin-actions form input:not([type="hidden"]) { flex: 1 1 100%; }
+    .admin-table .admin-actions > a:not(.mini-btn) { display: inline-flex; align-items: center; min-height: var(--o-control-h); }
+    .row-edit, .row-edit-form, .row-edit-form.wide { width: 100%; min-width: 0; }
+}
+
+/* Buttons placed inside link-styled groups keep their own text colour. */
+.actions-inline a.btn, .ws-actions a.btn, .admin-actions a.mini-btn { color: #fff; }
+.actions-inline a.btn.secondary { color: var(--o-navy); }
+
+/* Phones: form actions are full width and stacked. */
+@media (max-width: 760px) {
+    .form-card .actions, .form-grid .actions { display: grid; grid-template-columns: 1fr; gap: 10px; }
+    .form-card .actions .btn, .form-card .btn.full { width: 100%; justify-content: center; }
+    .admin-actions { min-width: 0; }
+}
+
+/* Phones: text links inside tables get a full-size tap area. */
+@media (max-width: 760px) {
+    .table-wrap td a:not(.mini-btn):not(.btn) { display: inline-flex; align-items: center; min-height: var(--o-control-h); }
+}
+
+/* Motion: short, eased, and calm for people who ask for less. */
+@media (prefers-reduced-motion: reduce) {
+    .btn, .tool-btn, .mini-btn, .stat-link { transition: none; }
+    .btn:active, .tool-btn:active, .mini-btn:active, .stat-link:hover { transform: none; }
 }

@@ -1,4 +1,19 @@
 document.addEventListener("DOMContentLoaded", () => {
+    // Phones show each table row as a card; every cell is labelled with its column name.
+    document.querySelectorAll("table.admin-table").forEach(table => {
+        const headings = Array.from(table.querySelectorAll("thead th")).map(th => th.textContent.trim());
+        table.querySelectorAll("tbody tr").forEach(row => {
+            let column = 0;
+            Array.from(row.children).forEach(cell => {
+                const span = Number(cell.getAttribute("colspan") || 1);
+                if (span === 1 && headings[column] && !cell.hasAttribute("data-label")) {
+                    cell.setAttribute("data-label", headings[column]);
+                }
+                column += span;
+            });
+        });
+    });
+
     const facultyClasses = {
         "Home Science": ["FY Home Science", "SY Home Science", "TY Home Science"],
         "B.A.": ["FYBA", "SYBA", "TYBA"],

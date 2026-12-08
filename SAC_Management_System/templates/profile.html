@@ -73,7 +73,7 @@
         <section class="upload-card span-2">
             <h3>Upload Student Photo</h3>
             <p class="muted">Passport-size photo (JPG, PNG or WEBP, up to 15 MB). Photos from phone cameras are rotated and resized automatically. Your original image proportions are preserved. Marathi names are stored as entered.</p>
-            <input id="student-photo-upload" type="file" name="student_photo"
+            <input id="student-photo-upload" type="file" name="student_photo" aria-label="Upload student photo"
                 accept="image/*"
                 {% if require_photo and not photo_available %}required data-required-message="कृपया विद्यार्थ्याचा फोटो अपलोड करा."{% endif %}
                 {% if field_errors.get('student_photo') %}class="field-invalid" aria-invalid="true" aria-describedby="student-photo-error"{% endif %}>

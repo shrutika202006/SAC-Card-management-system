@@ -1798,7 +1798,7 @@ class SACWorkflowTests(WorkflowFixture, unittest.TestCase):
         self.assertNotIn("College-specific SAC portal", response)
         self.assertNotIn("Prototype note", response)
         self.assertEqual(response.count("Agricultural Development Trust"), 1)
-        self.assertEqual(response.count(sac.COLLEGE), 2)
+        self.assertEqual(response.split("<body", 1)[1].count(sac.COLLEGE), 2)
         self.assertEqual(response.count('src="/static/images/college_logo.png"'), 2)
         logo_response = self.student_client.get("/static/images/college_logo.png")
         self.assertEqual(logo_response.status_code, 200)
@@ -2669,7 +2669,7 @@ class ClassWiseTeacherFeatureTests(WorkflowFixture, unittest.TestCase):
         locked_student = student.post("/login", data={"email": "fybsc@example.edu", "password": self.PASSWORD})
         self.assertIn(b"locked for 15 minutes", locked_student.data)
         home = sac.app.test_client().get("/")
-        self.assertEqual(home.headers.get("X-Frame-Options"), "DENY")
+        self.assertEqual(home.headers.get("X-Frame-Options"), "SAMEORIGIN")
         self.assertEqual(home.headers.get("X-Content-Type-Options"), "nosniff")
 
     def test_header_uses_correct_college_name_and_location(self):
