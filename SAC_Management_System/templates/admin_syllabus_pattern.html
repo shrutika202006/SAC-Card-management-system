@@ -11,7 +11,7 @@
                 <h2>{{ pattern.name }}
                     <span class="badge {{ 'status-approved' if pattern.status == 'Published' else 'status-draft' }} title-badge">{{ pattern.status }}</span>
                 </h2>
-                <p class="ws-sub">Applies to students admitted from {{ pattern.effective_from }}-{{ (pattern.effective_from + 1) % 100 }} onward</p>
+                <p class="ws-sub">{{ pattern.university_name or 'Savitribai Phule Pune University' }} · applies to students admitted from {{ pattern.effective_from }}-{{ '%02d'|format((pattern.effective_from + 1) % 100) }}{% if pattern.effective_to %} to {{ pattern.effective_to }}-{{ '%02d'|format((pattern.effective_to + 1) % 100) }}{% else %} onward{% endif %}</p>
             </div>
             <form method="post" action="{{ url_for('admin_syllabus_status', pattern_id=pattern.id) }}" class="ws-actions">{{ csrf_field() }}
                 {% if pattern.status == 'Published' %}
@@ -194,8 +194,15 @@
                     <label>Official source record
                         <textarea name="source_note" rows="4" placeholder="SPPU syllabus PDF links, circular numbers and dates">{{ pattern.source_note or '' }}</textarea>
                     </label>
+                    <label>University
+                        <input name="university_name" maxlength="150" value="{{ pattern.university_name or 'Savitribai Phule Pune University' }}">
+                    </label>
                     <label>First admission year
                         <input name="effective_from" value="{{ pattern.effective_from }}" maxlength="4" class="num-input">
+                    </label>
+                    <label>Last admission year <small class="muted">(blank = still in force)</small>
+                        <input name="effective_to" value="{{ pattern.effective_to or '' }}" maxlength="4" class="num-input" placeholder="e.g. 2027">
+                        <small class="muted">When a new syllabus replaces this one, enter the last batch's admission year. Old cards and earlier batches keep this pattern.</small>
                     </label>
                     <button class="tool-btn" name="action" value="details">Save details</button>
                 </form>

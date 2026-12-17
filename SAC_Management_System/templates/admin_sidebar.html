@@ -30,6 +30,10 @@
         {% if request.endpoint == 'admin_scholarships' %}class="active" aria-current="page"{% endif %}>{{ icon('layers', 18) }}<span>Scholarship Schemes</span></a>
     <a href="{{ url_for('admin_syllabus') }}"
         {% if request.endpoint in ['admin_syllabus', 'admin_syllabus_pattern'] %}class="active" aria-current="page"{% endif %}>{{ icon('book', 18) }}<span>SPPU Syllabus</span></a>
+    <a href="{{ url_for('admin_subject_corrections') }}"
+        {% if request.endpoint == 'admin_subject_corrections' %}class="active" aria-current="page"{% endif %}>{{ icon('file', 18) }}<span>Subject Corrections</span></a>
+    <a href="{{ url_for('admin_audit_log') }}"
+        {% if request.endpoint == 'admin_audit_log' %}class="active" aria-current="page"{% endif %}>{{ icon('history', 18) }}<span>Audit Log</span></a>
     {% endif %}
     <span class="admin-sidebar-title">Account</span>
     <a href="{{ url_for('change_password') }}"

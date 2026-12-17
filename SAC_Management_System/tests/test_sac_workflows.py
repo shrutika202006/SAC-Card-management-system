@@ -2507,6 +2507,167 @@ class ClassWiseTeacherFeatureTests(WorkflowFixture, unittest.TestCase):
         with sac.app.app_context():
             self.assertEqual(sac.active_class_subjects("BCS / B.Sc. Computer Science", "SYBCS", "Semester V"), [])
 
+    def publish_official_fybcs(self):
+        """A published university pattern with two verified FYBCS Semester I subjects."""
+        with sac.app.app_context():
+            pattern = sac.SyllabusPattern(
+                name="Official Test Pattern", effective_from=2024, status="Published",
+                university_name=sac.DEFAULT_UNIVERSITY,
+                created_at=sac.datetime.now(sac.timezone.utc),
+            )
+            sac.db.session.add(pattern)
+            sac.db.session.flush()
+            ids = {}
+            for order, (name, code, credits) in enumerate(
+                (("Official Paper A", "OFF101", "4"), ("Official Paper B", "OFF102", "2")), start=1
+            ):
+                subject = sac.SyllabusSubject(
+                    pattern_id=pattern.id, faculty="BCS / B.Sc. Computer Science", class_name="FYBCS",
+                    semester="Semester I", category="Major", name=name, course_code=code, credits=credits,
+                    subject_type="Compulsory", sort_order=order, is_verified=True,
+                )
+                sac.db.session.add(subject)
+                sac.db.session.flush()
+                ids[code] = subject.id
+            sac.db.session.commit()
+            return pattern.id, ids
+
+    def test_student_gets_university_teacher_and_admin_subjects_once(self):
+        _, official_ids = self.publish_official_fybcs()
+        fybcs = self.ready_teacher("fybcssac")
+        page = fybcs.get("/staff/subjects").get_data(as_text=True)
+        self.assertIn("University official subjects", page)
+        self.assertIn("Official Paper A", page)
+        self.assertIn("Request correction", page)
+        self.assertNotIn("Copy compulsory subjects", page)
+        # A teacher adds an extra subject; copies of official subjects are refused.
+        fybcs.post("/staff/subjects", data={"action": "add", "semester": "Semester I",
+                                            "subject_name": "Extra Skill Course", "course_code": "EXT1", "credits": "2"})
+        same = fybcs.post("/staff/subjects", data={"action": "add", "semester": "Semester I",
+                                                   "subject_name": "Official Paper A", "course_code": "OFF101",
+                                                   "credits": "4"}, follow_redirects=True).get_data(as_text=True)
+        self.assertIn("already in the University official list", same)
+        code_clash = fybcs.post("/staff/subjects", data={"action": "add", "semester": "Semester I",
+                                                         "subject_name": "Renamed Paper", "course_code": "off 102",
+                                                         "credits": "2"}, follow_redirects=True).get_data(as_text=True)
+        self.assertIn("Send a correction request", code_clash)
+        admin, _ = self.staff_login("main-admin", "admin-password", admin=True)
+        admin.post("/staff/subjects", data={"action": "add", "faculty": "BCS / B.Sc. Computer Science",
+                                            "class_name": "FYBCS", "semester": "Semester I",
+                                            "subject_name": "Admin Course", "course_code": "ADM1", "credits": "1"})
+        with sac.app.app_context():
+            names = sorted(s.subject_name for s in sac.ClassSubject.query.all())
+            self.assertEqual(names, ["Admin Course", "Extra Skill Course"])
+            # An older exact copy of an official subject (same code and name) is shown only once;
+            # a subject with the same name but a different course code is a different subject.
+            now = sac.datetime.now(sac.timezone.utc)
+            for name, code in (("Official Paper A", "OFF101"), ("Official Paper B", "OTHER9")):
+                sac.db.session.add(sac.ClassSubject(
+                    faculty="BCS / B.Sc. Computer Science", class_name="FYBCS", semester="Semester I",
+                    subject_name=name if code == "OFF101" else name + " ", course_code=code, credits="2",
+                    is_active=True, created_at=now, updated_at=now, sort_order=9,
+                ))
+            sac.db.session.commit()
+
+        student = sac.app.test_client()
+        student.post("/login", data={"email": "fybcs@example.edu", "password": self.PASSWORD})
+        api = student.get("/api/syllabus?faculty=BCS+%2F+B.Sc.+Computer+Science&class_name=FYBCS"
+                          "&semester=Semester+I&academic_year=2026-27").json
+        self.assertEqual(api["status"], "published")
+        self.assertEqual([s["course_code"] for s in api["compulsory"]], ["OFF101", "OFF102"])
+        self.assertEqual(sorted(s["course_code"] for s in api["additional"]), ["ADM1", "EXT1", "OTHER9"])
+        self.assertIn("Admin", {s["source"] for s in api["additional"]})
+
+        record_id = self.students["FYBCS"]["record_id"]
+        with sac.app.app_context():
+            sac.db.session.get(sac.SACRecord, record_id).status = "Draft"
+            sac.db.session.commit()
+        page = student.get(f"/sac/{record_id}/subjects").get_data(as_text=True)
+        self.assertIn("Official Paper A", page)
+        self.assertIn("Extra Skill Course", page)
+        self.assertIn("Additional subjects", page)
+        self.assertEqual(student.post(f"/sac/{record_id}/subjects").status_code, 302)
+        with sac.app.app_context():
+            record = sac.db.session.get(sac.SACRecord, record_id)
+            codes = sorted(s.course_code for s in record.subjects)
+            self.assertEqual(codes, ["ADM1", "EXT1", "OFF101", "OFF102", "OTHER9"])
+            self.assertEqual(
+                [s.catalog_subject_id for s in record.subjects if s.course_code == "OFF101"],
+                [official_ids["OFF101"]],
+            )
+        # Students of other classes never get FYBCS subjects.
+        other = sac.app.test_client()
+        other.post("/login", data={"email": "fybsc@example.edu", "password": self.PASSWORD})
+        other_api = other.get("/api/syllabus?faculty=B.Sc.&class_name=FYBSc"
+                              "&semester=Semester+I&academic_year=2026-27").json
+        self.assertEqual(other_api["status"], "pending")
+
+    def test_official_subject_correction_request_and_audit_log(self):
+        pattern_id, official_ids = self.publish_official_fybcs()
+        fybcs = self.ready_teacher("fybcssac")
+        request_data = {"action": "request_correction", "semester": "Semester I",
+                        "syllabus_subject_id": official_ids["OFF102"],
+                        "reason": "Credits are 4 in the university PDF", "suggested_credits": "4"}
+        sent = fybcs.post("/staff/subjects", data=request_data, follow_redirects=True).get_data(as_text=True)
+        self.assertIn("Correction request sent", sent)
+        self.assertIn("Request pending", sent)
+        again = fybcs.post("/staff/subjects", data=request_data, follow_redirects=True).get_data(as_text=True)
+        self.assertIn("already have a pending correction", again)
+        self.assertEqual(fybcs.post("/staff/subjects", data={**request_data, "reason": ""}).status_code, 302)
+        # A teacher of another class cannot report FYBCS official subjects.
+        sybcs = self.ready_teacher("sybcssac")
+        denied = sybcs.post("/staff/subjects", data={**request_data, "semester": "Semester III"})
+        self.assertEqual(denied.status_code, 404)
+        # Teachers cannot open the admin review pages.
+        self.assertEqual(fybcs.get("/admin/subject-corrections").status_code, 403)
+        self.assertEqual(fybcs.get("/admin/audit-log").status_code, 403)
+        with sac.app.app_context():
+            correction = sac.SubjectCorrectionRequest.query.one()
+            self.assertEqual((correction.status, correction.credits, correction.suggested_credits), ("Pending", "2", "4"))
+            correction_id = correction.id
+            # The official entry is unchanged until the admin corrects it.
+            self.assertEqual(sac.db.session.get(sac.SyllabusSubject, official_ids["OFF102"]).credits, "2")
+
+        admin, _ = self.staff_login("main-admin", "admin-password", admin=True)
+        listing = admin.get("/admin/subject-corrections").get_data(as_text=True)
+        self.assertIn("Credits are 4 in the university PDF", listing)
+        self.assertIn("fybcssac", listing)
+        admin.post(f"/admin/syllabus/{pattern_id}/subjects", data={
+            "action": "update", "subject_id": official_ids["OFF102"], "faculty": "BCS",
+            "class_name": "FYBCS", "semester": "Semester I", "category": "Major",
+            "name": "Official Paper B", "course_code": "OFF102", "credits": "4", "subject_type": "Compulsory",
+        })
+        admin.post("/admin/subject-corrections", data={"request_id": correction_id, "action": "resolve",
+                                                       "admin_note": "Fixed as per PDF"})
+        with sac.app.app_context():
+            correction = sac.db.session.get(sac.SubjectCorrectionRequest, correction_id)
+            self.assertEqual(correction.status, "Resolved")
+            self.assertEqual(sac.db.session.get(sac.SyllabusSubject, official_ids["OFF102"]).credits, "4")
+            actions = {(entry.entity_type, entry.action) for entry in sac.AuditLog.query.all()}
+            self.assertTrue({("subject_correction", "request"), ("syllabus_subject", "update"),
+                             ("subject_correction", "resolve")} <= actions)
+        log = admin.get("/admin/audit-log").get_data(as_text=True)
+        self.assertIn("Updated official subject Official Paper B", log)
+        self.assertIn("main-admin", log)
+        teacher_page = fybcs.get("/staff/subjects").get_data(as_text=True)
+        self.assertIn("Fixed as per PDF", teacher_page)
+
+    def test_old_syllabus_pattern_stays_with_its_own_batches(self):
+        with sac.app.app_context():
+            old = sac.SyllabusPattern(name="Old Pattern", effective_from=2019, effective_to=2023,
+                                      status="Published", created_at=sac.datetime.now(sac.timezone.utc))
+            sac.db.session.add(old)
+            sac.db.session.flush()
+            sac.db.session.add(sac.SyllabusSubject(
+                pattern_id=old.id, faculty="B.Sc.", class_name="TYBSc", semester="Semester V",
+                name="Old Physics Paper", course_code="OLD501", credits="4", is_verified=True,
+            ))
+            sac.db.session.commit()
+            # TY in 2025-26 was admitted in 2023: still on the old pattern.
+            self.assertIsNotNone(sac.syllabus_offering("B.Sc.", "TYBSc", "Semester V", "2025-26"))
+            # TY in 2026-27 was admitted in 2024: the old pattern no longer applies.
+            self.assertIsNone(sac.syllabus_offering("B.Sc.", "TYBSc", "Semester V", "2026-27"))
+
     def test_sac_form_scholarship_hostel_activities_and_previous_result(self):
         student = sac.app.test_client()
         student.post("/login", data={"email": "fybsc@example.edu", "password": self.PASSWORD})

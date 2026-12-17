@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}Audit Log | SAC Portal{% endblock %}
+{% block content %}
+<div class="admin-layout">
+    {% include "admin_sidebar.html" %}
+    <div class="admin-main">
+        <header class="ws-head">
+            <div>
+                <p class="ws-crumb">Administration <span aria-hidden="true">/</span> Audit Log</p>
+                <h2>Audit Log</h2>
+                <p class="ws-sub">Every change to the university subject catalogue, class subjects, correction requests, scholarship schemes and staff accounts, with who made it and when.</p>
+            </div>
+        </header>
+
+        <section class="card admin-card">
+            <form class="filter-toolbar" method="get">
+                <label>Record type
+                    <select name="entity">
+                        <option value="">All</option>
+                        {% for key, label in entity_labels.items() %}<option value="{{ key }}" {{ "selected" if key == entity else "" }}>{{ label }}</option>{% endfor %}
+                    </select>
+                </label>
+                <label>User<input name="actor" value="{{ actor }}" maxlength="80" placeholder="username"></label>
+                <button class="btn" type="submit">Filter</button>
+            </form>
+        </section>
+
+        <section class="card admin-card">
+            <div class="ws-panel-head"><h3>Changes</h3><span class="muted">{{ pagination.total }} entr{{ 'y' if pagination.total == 1 else 'ies' }}</span></div>
+            {% if pagination.items %}
+            <div class="table-wrap">
+                <table class="admin-table">
+                    <thead><tr><th>When</th><th>User</th><th>Action</th><th>Record</th><th>What changed</th></tr></thead>
+                    <tbody>
+                    {% for entry in pagination.items %}
+                    <tr>
+                        <td data-label="When">{{ entry.created_at.strftime('%d %b %Y, %H:%M') }}</td>
+                        <td data-label="User">{{ entry.actor_username or '—' }}<br><small class="muted">{{ entry.actor_role }}</small></td>
+                        <td data-label="Action">{{ entry.action|title }}</td>
+                        <td data-label="Record">{{ entity_labels.get(entry.entity_type, entry.entity_type) }}{% if entry.entity_id %} #{{ entry.entity_id }}{% endif %}</td>
+                        <td data-label="What changed">{{ entry.summary }}</td>
+                    </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% if pagination.pages > 1 %}
+            <nav class="pagination" aria-label="Pages">
+                {% if pagination.has_prev %}<a class="mini-btn" href="{{ url_for('admin_audit_log', page=pagination.prev_num, **filter_args) }}">← Newer</a>{% endif %}
+                <span class="muted">Page {{ pagination.page }} of {{ pagination.pages }}</span>
+                {% if pagination.has_next %}<a class="mini-btn" href="{{ url_for('admin_audit_log', page=pagination.next_num, **filter_args) }}">Older →</a>{% endif %}
+            </nav>
+            {% endif %}
+            {% else %}
+            <div class="empty-state">
+                <span class="empty-icon">{{ icon('history', 26) }}</span>
+                <strong>No changes recorded yet.</strong>
+            </div>
+            {% endif %}
+        </section>
+    </div>
+</div>
+{% endblock %}

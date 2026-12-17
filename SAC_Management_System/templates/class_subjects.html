@@ -9,7 +9,7 @@
             <div>
                 <p class="ws-crumb">{{ 'Administration' if logged_user.role == 'admin' else 'Class teacher' }} <span aria-hidden="true">/</span> Subject Management</p>
                 <h2>{{ class_name }} Subjects</h2>
-                <p class="ws-sub">{{ faculty }} · {{ semester|sem_label }}. Students of {{ class_name }} get these subjects on their SAC card automatically.</p>
+                <p class="ws-sub">{{ faculty }} · {{ semester|sem_label }}. Students of {{ class_name }} get the University official subjects and the subjects added here on their SAC card automatically.</p>
             </div>
         </header>
 
@@ -38,6 +38,60 @@
 
         <section class="card admin-card">
             <div class="ws-panel-head">
+                <h3>{{ icon('book', 18) }} University official subjects</h3>
+                <span class="muted">{% if offering %}{{ offering.pattern.university_name or 'Savitribai Phule Pune University' }} · {{ offering.pattern.name }}{% else %}Not published{% endif %}</span>
+            </div>
+            {% if official_list %}
+            <p class="muted small-note">Read-only. Course codes and credits come from the published university syllabus. If an entry is wrong, send a correction request to the admin.</p>
+            <div class="table-wrap">
+                <table class="admin-table subject-admin-table">
+                    <thead><tr><th>Course code</th><th>Subject name</th><th>Category</th><th>Type</th><th>Credits</th><th>Correction</th></tr></thead>
+                    <tbody>
+                    {% for official in official_list %}
+                    <tr>
+                        <td data-label="Course code"><code>{{ official.course_code or '—' }}</code></td>
+                        <td data-label="Subject">{{ official.name }}</td>
+                        <td data-label="Category">{{ official.category or '—' }}</td>
+                        <td data-label="Type">{{ official.subject_type }}{% if official.elective_group %} · {{ official.option_label or official.elective_group }}{% endif %}</td>
+                        <td data-label="Credits">{{ official.credits or '—' }}</td>
+                        <td data-label="Correction">
+                            {% if official.id in pending_correction_ids %}
+                            <span class="badge status-submitted">Request pending</span>
+                            {% else %}
+                            <details class="row-edit">
+                                <summary class="mini-btn">Request correction</summary>
+                                <form method="post" class="row-edit-form">
+                                    {{ csrf_field() }}
+                                    <input type="hidden" name="action" value="request_correction">
+                                    <input type="hidden" name="syllabus_subject_id" value="{{ official.id }}">
+                                    <input type="hidden" name="faculty" value="{{ faculty }}">
+                                    <input type="hidden" name="class_name" value="{{ class_name }}">
+                                    <input type="hidden" name="semester" value="{{ semester }}">
+                                    <label>What is wrong? *<textarea name="reason" maxlength="1000" rows="2" required placeholder="e.g. Credits should be 2 as per the university syllabus PDF"></textarea></label>
+                                    <label>Correct name<input name="suggested_name" maxlength="200" placeholder="Leave blank if unchanged"></label>
+                                    <label>Correct course code<input name="suggested_code" maxlength="60" placeholder="Leave blank if unchanged"></label>
+                                    <label>Correct credits<input name="suggested_credits" inputmode="decimal" maxlength="5" placeholder="Leave blank if unchanged"></label>
+                                    <button class="mini-btn" type="submit">Send to admin</button>
+                                </form>
+                            </details>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <div class="empty-state">
+                <span class="empty-icon">{{ icon('book', 26) }}</span>
+                <strong>No published university syllabus for {{ class_name }} {{ semester|sem_label }} yet.</strong>
+                <span>The admin adds official subjects from the university syllabus (SPPU Syllabus page, Excel/CSV import). Until then, add your class subjects below.</span>
+            </div>
+            {% endif %}
+        </section>
+
+        <section class="card admin-card">
+            <div class="ws-panel-head">
                 <h3>Add subject</h3>
                 <span class="muted">{{ class_name }} · {{ semester|sem_label }}</span>
             </div>
@@ -58,16 +112,7 @@
                 </label>
                 <div class="actions"><button class="btn" type="submit">{{ icon('plus', 16) }} Add Subject</button></div>
             </form>
-            {% if official_available %}
-            <form method="post" class="inline-form">
-                {{ csrf_field() }}
-                <input type="hidden" name="action" value="import_official">
-                <input type="hidden" name="faculty" value="{{ faculty }}">
-                <input type="hidden" name="class_name" value="{{ class_name }}">
-                <input type="hidden" name="semester" value="{{ semester }}">
-                <button class="tool-btn" type="submit">{{ icon('book', 16) }} Copy compulsory subjects from the published SPPU syllabus</button>
-            </form>
-            {% endif %}
+            <p class="muted small-note">Add only subjects that are not in the University official list above. Official subjects reach students automatically.</p>
         </section>
 
         <section class="card admin-card">
@@ -78,7 +123,7 @@
             {% if subjects %}
             <div class="table-wrap">
                 <table class="admin-table subject-admin-table">
-                    <thead><tr><th>Sr.</th><th>Subject name</th><th>Course code</th><th>Credits</th><th>Status</th><th>Added by</th><th>Actions</th></tr></thead>
+                    <thead><tr><th>Sr.</th><th>Subject name</th><th>Course code</th><th>Credits</th><th>Status</th><th>Source</th><th>Added by</th><th>Actions</th></tr></thead>
                     <tbody>
                     {% for subject in subjects %}
                     <tr>
@@ -87,6 +132,7 @@
                         <td><code>{{ subject.course_code or '—' }}</code></td>
                         <td>{{ subject.credits or '—' }}</td>
                         <td><span class="badge {{ 'status-approved' if subject.is_active else 'status-draft' }}">{{ 'Active' if subject.is_active else 'Inactive' }}</span></td>
+                        <td>{{ subject_source(subject) }}{% if subject.id in duplicate_ids %} <span class="badge status-draft" title="Same course code and name as an official subject; students see it once">Also official</span>{% endif %}</td>
                         <td>{{ subject.created_by.username if subject.created_by else '—' }}</td>
                         <td>
                             <div class="admin-actions">
@@ -134,10 +180,32 @@
             <div class="empty-state">
                 <span class="empty-icon">{{ icon('book', 26) }}</span>
                 <strong>No subjects added for {{ class_name }} {{ semester|sem_label }} yet.</strong>
-                <span>Add the subjects above. Until then students see the published SPPU syllabus, if any, or enter subjects themselves.</span>
+                <span>Add extra subjects above. Students get the University official subjects (if published) together with these.</span>
             </div>
             {% endif %}
         </section>
+
+        {% if corrections %}
+        <section class="card admin-card">
+            <div class="ws-panel-head"><h3>Correction requests</h3><span class="muted">{{ class_name }} · {{ semester|sem_label }}</span></div>
+            <div class="table-wrap">
+                <table class="admin-table compact-table">
+                    <thead><tr><th>Date</th><th>Official subject</th><th>Requested change</th><th>Status</th><th>Admin note</th></tr></thead>
+                    <tbody>
+                    {% for item in corrections %}
+                    <tr>
+                        <td data-label="Date">{{ item.created_at.strftime('%d %b %Y') }}</td>
+                        <td data-label="Subject">{{ item.subject_name }} <code>{{ item.course_code or '—' }}</code> · {{ item.credits or '—' }} cr</td>
+                        <td data-label="Change">{{ item.reason }}{% if item.suggested_name or item.suggested_code or item.suggested_credits %}<br><small class="muted">→ {{ item.suggested_name or item.subject_name }} · {{ item.suggested_code or item.course_code or '—' }} · {{ item.suggested_credits or item.credits or '—' }} cr</small>{% endif %}</td>
+                        <td data-label="Status"><span class="badge {{ 'status-approved' if item.status == 'Resolved' else ('status-rejected' if item.status == 'Dismissed' else 'status-submitted') }}">{{ item.status }}</span></td>
+                        <td data-label="Admin note">{{ item.admin_note or '—' }}</td>
+                    </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+        {% endif %}
 
         {% if sees_all %}
         <section class="card admin-card">

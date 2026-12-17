@@ -1,4 +1,5 @@
 import io
+import json
 import math
 from html import escape as html_escape
 import os
@@ -206,6 +207,7 @@ db = SQLAlchemy(app)
 TRUST_NAME = "Agricultural Development Trust's"
 COLLEGE = "Sharadabai Pawar Mahila Arts, Commerce and Science College"
 ADDRESS = "Shardanagar, Malegaon Bk., Baramati, Pune, Maharashtra"
+DEFAULT_UNIVERSITY = "Savitribai Phule Pune University"
 
 VERTICALS = {
     "V1": "Major",
@@ -730,6 +732,10 @@ class SyllabusPattern(db.Model):
     created_at = db.Column(db.DateTime(timezone=True), nullable=True)
     published_at = db.Column(db.DateTime(timezone=True), nullable=True)
     published_by_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
+    university_name = db.Column(db.String(150), nullable=True, default=DEFAULT_UNIVERSITY)
+    # Last admission year that follows this pattern (blank: still in force). Older
+    # patterns stay stored, so batches admitted under them keep their own syllabus.
+    effective_to = db.Column(db.Integer, nullable=True)
 
     subjects = db.relationship(
         "SyllabusSubject", backref="pattern", cascade="all, delete-orphan",
@@ -772,6 +778,51 @@ class ElectiveGroupRule(db.Model):
     group_key = db.Column(db.String(60), nullable=False)
     title = db.Column(db.String(150), default="")
     choose_count = db.Column(db.Integer, nullable=False, default=1)
+
+
+class SubjectCorrectionRequest(db.Model):
+    """A class teacher's request to correct an official university subject.
+
+    Teachers may not edit official course codes or credits themselves; the admin
+    reviews the request and, if right, corrects the catalogue entry.
+    """
+    id = db.Column(db.Integer, primary_key=True)
+    syllabus_subject_id = db.Column(db.Integer, db.ForeignKey("syllabus_subject.id", ondelete="SET NULL"), nullable=True)
+    # Snapshot of the entry as the teacher saw it (kept even if the entry changes later).
+    faculty = db.Column(db.String(100), nullable=False)
+    class_name = db.Column(db.String(100), nullable=False)
+    semester = db.Column(db.String(30), nullable=False)
+    subject_name = db.Column(db.String(200), nullable=False)
+    course_code = db.Column(db.String(60), default="")
+    credits = db.Column(db.String(20), default="")
+    suggested_name = db.Column(db.String(200), default="")
+    suggested_code = db.Column(db.String(60), default="")
+    suggested_credits = db.Column(db.String(20), default="")
+    reason = db.Column(db.Text, nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="Pending")  # Pending / Resolved / Dismissed
+    requested_by_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    resolved_by_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
+    resolved_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    admin_note = db.Column(db.Text, default="")
+
+    syllabus_subject = db.relationship("SyllabusSubject")
+    requested_by = db.relationship("User", foreign_keys=[requested_by_id])
+    resolved_by = db.relationship("User", foreign_keys=[resolved_by_id])
+
+
+class AuditLog(db.Model):
+    """Who changed the subject catalogue, scholarships or staff accounts, and when."""
+    id = db.Column(db.Integer, primary_key=True)
+    actor_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
+    actor_username = db.Column(db.String(80), nullable=False, default="")
+    actor_role = db.Column(db.String(20), nullable=False, default="")
+    action = db.Column(db.String(40), nullable=False)
+    entity_type = db.Column(db.String(40), nullable=False)
+    entity_id = db.Column(db.Integer, nullable=True)
+    summary = db.Column(db.String(500), nullable=False, default="")
+    details = db.Column(db.Text, nullable=False, default="")
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, index=True)
 
 
 class PasswordResetRequest(db.Model):
@@ -1409,7 +1460,10 @@ def applicable_syllabus_pattern(faculty, class_name, semester, academic_year):
     admission_year = admission_year_for(class_name, academic_year)
     query = SyllabusPattern.query.filter_by(status="Published")
     if admission_year:
-        query = query.filter(SyllabusPattern.effective_from <= admission_year)
+        query = query.filter(
+            SyllabusPattern.effective_from <= admission_year,
+            or_(SyllabusPattern.effective_to.is_(None), SyllabusPattern.effective_to >= admission_year),
+        )
     for pattern in query.order_by(SyllabusPattern.effective_from.desc()).all():
         has_subjects = SyllabusSubject.query.filter_by(
             pattern_id=pattern.id, faculty=faculty, class_name=class_name,
@@ -1460,6 +1514,47 @@ def syllabus_offering(faculty, class_name, semester, academic_year):
     for group in groups.values():
         group["options"] = list(group["options"].values())
     return {"pattern": pattern, "compulsory": compulsory, "groups": list(groups.values())}
+
+
+def subject_identity(name, course_code):
+    """(course code, name) normalised for duplicate checks."""
+    return (
+        re.sub(r"\s+", "", course_code or "").lower(),
+        re.sub(r"\s+", " ", name or "").strip().lower(),
+    )
+
+
+def is_same_subject(name_a, code_a, name_b, code_b):
+    """Same subject = same course code and same name (or same name when neither has a code).
+
+    Two subjects with different course codes are never merged, even if their names match.
+    """
+    code_a, name_a = subject_identity(name_a, code_a)
+    code_b, name_b = subject_identity(name_b, code_b)
+    return name_a == name_b and code_a == code_b
+
+
+def additional_class_subjects(faculty, class_name, semester, offering):
+    """Active teacher/admin subjects that are not already in the official offering."""
+    class_list = active_class_subjects(faculty, class_name, semester)
+    if not offering:
+        return class_list
+    official = list(offering["compulsory"]) + [
+        subject for group in offering["groups"] for subject in group["subjects"]
+    ]
+    return [
+        extra for extra in class_list
+        if not any(
+            is_same_subject(extra.subject_name, extra.course_code, item.name, item.course_code)
+            for item in official
+        )
+    ]
+
+
+def class_subject_source(subject):
+    """'Admin' or 'Teacher': who added a class subject."""
+    creator = getattr(subject, "created_by", None)
+    return "Admin" if creator is not None and creator.role == "admin" else "Teacher"
 
 
 def syllabus_status_label(faculty, class_name, semester, academic_year):
@@ -1608,6 +1703,21 @@ def staff_can_manage_class(user, faculty, class_name):
         and (user.assigned_class_name or "").strip().lower() == (class_name or "").strip().lower()
         and bool((user.assigned_class_name or "").strip())
     )
+
+
+def audit(user, action, entity_type, entity_id=None, summary="", **details):
+    """Add an audit entry to the session; it is saved with the change it describes."""
+    db.session.add(AuditLog(
+        actor_id=getattr(user, "id", None),
+        actor_username=getattr(user, "username", "") or "",
+        actor_role=getattr(user, "role", "") or "",
+        action=action[:40],
+        entity_type=entity_type[:40],
+        entity_id=entity_id,
+        summary=(summary or "")[:500],
+        details=json.dumps(details, default=str, ensure_ascii=False) if details else "",
+        created_at=datetime.now(timezone.utc),
+    ))
 
 
 # --------------------------------------------------
@@ -2787,10 +2897,8 @@ def new_sac():
 
         db.session.add(record)
         db.session.flush()
-        # Subjects the class teacher set for this class and semester are copied automatically.
-        copy_class_subjects(record, active_class_subjects(
-            form_values["faculty"], form_values["class_name"], form_values["semester"]
-        ))
+        # The semester's university and class subjects are copied automatically.
+        fill_card_subjects(record)
         try:
             db.session.commit()
         except IntegrityError:
@@ -3011,14 +3119,14 @@ def subjects(sac_id):
 
     student = record.student
     faculty, class_name = record_class(record)
-    class_list = active_class_subjects(faculty, class_name, record.semester)
-    if class_list:
-        return class_subjects_page(record, class_list)
-    offering = syllabus_offering(
-        student.faculty, student.class_name, record.semester, record.academic_year
-    )
+    # University official subjects, plus the extra subjects the class teacher or
+    # admin added for this exact class and semester (duplicates shown once).
+    offering = syllabus_offering(faculty, class_name, record.semester, record.academic_year)
+    extras = additional_class_subjects(faculty, class_name, record.semester, offering)
     if offering:
-        return catalog_subjects_page(record, offering)
+        return catalog_subjects_page(record, offering, extras)
+    if extras:
+        return class_subjects_page(record, extras)
 
     if request.method == "POST":
         entries = []
@@ -3107,14 +3215,27 @@ def active_class_subjects(faculty, class_name, semester):
     ).order_by(ClassSubject.sort_order, ClassSubject.id).all()
 
 
-def copy_class_subjects(record, class_subjects):
-    """Replace a card's subjects with a copy of the class list (name, code and credits)."""
-    if not class_subjects:
-        return False
+def save_card_subjects(record, official=(), extras=()):
+    """Replace a card's subjects with a snapshot of official and class subjects.
+
+    The card keeps its own copy of name, course code and credits, so later catalogue
+    changes never alter a saved, submitted or approved card.
+    """
     for subject in list(record.subjects):
         db.session.delete(subject)
     db.session.flush()
-    for class_subject in class_subjects:
+    for catalog in official:
+        db.session.add(StudentSubject(
+            sac_id=record.id,
+            vertical=catalog.category or "",
+            name=catalog.name,
+            basket_title=catalog.category or "",
+            course_code=catalog.course_code or "",
+            credits=catalog.credits or "",
+            catalog_subject_id=catalog.id,
+            subject_type=catalog.subject_type,
+        ))
+    for class_subject in extras:
         db.session.add(StudentSubject(
             sac_id=record.id,
             vertical="",
@@ -3127,7 +3248,37 @@ def copy_class_subjects(record, class_subjects):
         ))
     db.session.flush()
     db.session.expire(record, ["subjects"])
+
+
+def copy_class_subjects(record, class_subjects):
+    """Replace a card's subjects with a copy of the class list (name, code and credits)."""
+    if not class_subjects:
+        return False
+    save_card_subjects(record, (), class_subjects)
     return True
+
+
+def card_needs_elective_choice(record):
+    faculty, class_name = record_class(record)
+    offering = syllabus_offering(faculty, class_name, record.semester, record.academic_year)
+    return bool(offering and offering["groups"])
+
+
+def fill_card_subjects(record):
+    """Give a card its semester's subjects automatically when no choice is needed.
+
+    Returns False when the official syllabus has elective groups: the student then
+    picks the electives on the subjects page.
+    """
+    faculty, class_name = record_class(record)
+    offering = syllabus_offering(faculty, class_name, record.semester, record.academic_year)
+    extras = additional_class_subjects(faculty, class_name, record.semester, offering)
+    if offering and offering["groups"]:
+        return False
+    if offering:
+        save_card_subjects(record, offering["compulsory"], extras)
+        return True
+    return copy_class_subjects(record, extras)
 
 
 def subject_signature(items):
@@ -3160,7 +3311,7 @@ def class_subjects_page(record, class_list):
     )
 
 
-def catalog_subjects_page(record, offering):
+def catalog_subjects_page(record, offering, extras=()):
     """Official-syllabus subject selection: compulsory subjects plus elective choices."""
     saved_ids = {
         subject.catalog_subject_id for subject in record.subjects if subject.catalog_subject_id
@@ -3189,23 +3340,10 @@ def catalog_subjects_page(record, offering):
                 )
             chosen[group["key"]] = picked
         if not errors:
-            for subject in list(record.subjects):
-                db.session.delete(subject)
-            db.session.flush()
             final = list(offering["compulsory"]) + [
                 subject for group in offering["groups"] for subject in chosen[group["key"]]
             ]
-            for catalog in final:
-                db.session.add(StudentSubject(
-                    sac_id=record.id,
-                    vertical=catalog.category or "",
-                    name=catalog.name,
-                    basket_title=catalog.category or "",
-                    course_code=catalog.course_code or "",
-                    credits=catalog.credits or "",
-                    catalog_subject_id=catalog.id,
-                    subject_type=catalog.subject_type,
-                ))
+            save_card_subjects(record, final, extras)
             db.session.commit()
             flash("Subjects saved from the official syllabus.", "success")
             return redirect(url_for("sac_preview", sac_id=record.id))
@@ -3215,13 +3353,16 @@ def catalog_subjects_page(record, offering):
             for value in request.form.getlist(f"group_{group['key']}")
         }
     total_credits = sum(
-        float(subject.credits) for subject in offering["compulsory"]
-        if re.fullmatch(r"\d+(\.\d+)?", subject.credits or "")
+        float(credits) for credits in
+        [subject.credits for subject in offering["compulsory"]] + [subject.credits for subject in extras]
+        if re.fullmatch(r"\d+(\.\d+)?", credits or "")
     )
     return render_template(
         "subjects_catalog.html",
         record=record,
         offering=offering,
+        extras=extras,
+        subject_source=class_subject_source,
         selected_keys=selected_keys,
         errors=errors,
         compulsory_credits=total_credits,
@@ -3237,16 +3378,15 @@ def syllabus_api():
     class_name = request.args.get("class_name", "")
     semester = request.args.get("semester", "")
     academic_year = request.args.get("academic_year", "")
-    class_list = active_class_subjects(faculty, class_name, semester)
-    if class_list:
-        return jsonify({
-            "status": "class",
-            "subjects": [
-                {"name": subject.subject_name, "course_code": subject.course_code, "credits": subject.credits}
-                for subject in class_list
-            ],
-        })
     offering = syllabus_offering(faculty, class_name, semester, academic_year)
+    extras = additional_class_subjects(faculty, class_name, semester, offering)
+    extra_dicts = [
+        {"name": subject.subject_name, "course_code": subject.course_code,
+         "credits": subject.credits, "source": class_subject_source(subject)}
+        for subject in extras
+    ]
+    if not offering and extras:
+        return jsonify({"status": "class", "subjects": extra_dicts})
     if not offering:
         return jsonify({"status": "pending", "message": "Pending Syllabus Verification"})
 
@@ -3259,6 +3399,7 @@ def syllabus_api():
         "status": "published",
         "pattern": offering["pattern"].name,
         "compulsory": [as_dict(subject) for subject in offering["compulsory"]],
+        "additional": extra_dicts,
         "groups": [
             {"title": group["title"], "choose": group["choose"],
              "options": [
@@ -3354,9 +3495,9 @@ def submit_sac(sac_id):
         flash("Complete the highlighted academic information before submitting.", "error")
         return redirect(url_for("edit_sac", sac_id=record.id, complete="1"))
 
-    if not record.subjects:
-        faculty, class_name = record_class(record)
-        copy_class_subjects(record, active_class_subjects(faculty, class_name, record.semester))
+    if not record.subjects and not fill_card_subjects(record) and card_needs_elective_choice(record):
+        flash("Choose your elective subjects before submitting.", "error")
+        return redirect(url_for("subjects", sac_id=record.id))
     if not record.faculty or not record.class_name:
         record.faculty, record.class_name = record_class(record)
     record.status = "Submitted"
@@ -4650,9 +4791,7 @@ def admin_new_sac():
         db.session.add(record)
         try:
             db.session.flush()
-            copy_class_subjects(record, active_class_subjects(
-                selected_student.faculty, selected_student.class_name, semester
-            ))
+            fill_card_subjects(record)
             db.session.commit()
         except IntegrityError:
             db.session.rollback()
@@ -5058,9 +5197,13 @@ def admin_syllabus():
             pattern = SyllabusPattern(
                 name=name, effective_from=int(effective_from),
                 source_note=request.form.get("source_note", "").strip()[:2000],
+                university_name=(request.form.get("university_name", "").strip() or DEFAULT_UNIVERSITY)[:150],
                 status="Draft", created_at=datetime.now(timezone.utc),
             )
             db.session.add(pattern)
+            db.session.flush()
+            audit(user, "create", "syllabus_pattern", pattern.id,
+                  f"Created syllabus pattern {name} ({pattern.university_name}), effective from {effective_from}")
             db.session.commit()
             flash("Syllabus pattern created. Import or add its subjects next.", "success")
             return redirect(url_for("admin_syllabus_pattern", pattern_id=pattern.id))
@@ -5162,6 +5305,9 @@ def admin_syllabus_subject(pattern_id):
     if action == "delete":
         subject = db.session.get(SyllabusSubject, request.form.get("subject_id", type=int))
         if subject and subject.pattern_id == pattern.id:
+            audit(user, "delete", "syllabus_subject", subject.id,
+                  f"Removed {subject.name} ({subject.course_code or 'no code'}, {subject.credits or '—'} credits) "
+                  f"from {pattern.name}: {subject.class_name} {subject.semester}")
             db.session.delete(subject)
             db.session.commit()
             flash("Subject removed from this syllabus.", "success")
@@ -5181,14 +5327,23 @@ def admin_syllabus_subject(pattern_id):
         subject = db.session.get(SyllabusSubject, request.form.get("subject_id", type=int))
         if not subject or subject.pattern_id != pattern.id:
             abort(404)
+        before = {field: getattr(subject, field) for field in ("name", "course_code", "credits", "category", "subject_type")}
         for field, value in values.items():
             setattr(subject, field, value)
         subject.is_verified = False
         subject.verified_at = None
+        audit(user, "update", "syllabus_subject", subject.id,
+              f"Updated official subject {values['name']} ({values['course_code'] or 'no code'}, "
+              f"{values['credits'] or '—'} credits) in {pattern.name}: {values['class_name']} {values['semester']}",
+              before=before, after=values)
         flash("Subject updated. Verify this semester again before students can use it.", "success")
     else:
         count = SyllabusSubject.query.filter_by(pattern_id=pattern.id).count()
         upsert_syllabus_subject(pattern, values, count + 1)
+        audit(user, "add", "syllabus_subject", None,
+              f"Added official subject {values['name']} ({values['course_code'] or 'no code'}, "
+              f"{values['credits'] or '—'} credits) to {pattern.name}: {values['class_name']} {values['semester']}",
+              **values)
         flash("Subject added as unverified.", "success")
     if values["subject_type"] == "Optional":
         choose = request.form.get("choose_count", type=int)
@@ -5254,6 +5409,8 @@ def admin_syllabus_verify(pattern_id):
         subject.is_verified = verify
         subject.verified_at = now if verify else None
         subject.verified_by_id = user.id if verify else None
+    audit(user, "verify" if verify else "unverify", "syllabus_pattern", pattern.id,
+          f"{'Verified' if verify else 'Unverified'} {len(subjects)} subject(s) of {pattern.name}: {class_name} {semester}")
     db.session.commit()
     flash(
         f"{class_name} {semester}: {len(subjects)} subject(s) verified against the official syllabus."
@@ -5277,20 +5434,36 @@ def admin_syllabus_status(pattern_id):
             pattern.status = "Published"
             pattern.published_at = datetime.now(timezone.utc)
             pattern.published_by_id = user.id
+            audit(user, "publish", "syllabus_pattern", pattern.id, f"Published {pattern.name}")
             flash("Pattern published. Students in matching batches now see its verified subjects.", "success")
     elif action == "unpublish":
         pattern.status = "Draft"
+        audit(user, "unpublish", "syllabus_pattern", pattern.id, f"Moved {pattern.name} back to draft")
         flash("Pattern moved back to draft. Students no longer see it.", "success")
     elif action == "details":
         pattern.source_note = request.form.get("source_note", "").strip()[:2000]
+        pattern.university_name = (request.form.get("university_name", "").strip() or DEFAULT_UNIVERSITY)[:150]
         effective_from = request.form.get("effective_from", "").strip()
         if re.fullmatch(r"20\d{2}", effective_from):
             pattern.effective_from = int(effective_from)
+        effective_to = request.form.get("effective_to", "").strip()
+        if not effective_to:
+            pattern.effective_to = None
+        elif re.fullmatch(r"20\d{2}", effective_to) and int(effective_to) >= pattern.effective_from:
+            pattern.effective_to = int(effective_to)
+        else:
+            db.session.rollback()
+            flash("Effective to must be a year (e.g. 2027) not before the effective-from year, or blank.", "error")
+            return redirect(url_for("admin_syllabus_pattern", pattern_id=pattern.id))
+        audit(user, "update", "syllabus_pattern", pattern.id,
+              f"Updated details of {pattern.name}: {pattern.university_name}, admission years "
+              f"{pattern.effective_from}–{pattern.effective_to or 'current'}")
         flash("Pattern details saved.", "success")
     elif action == "delete":
         if pattern.status == "Published":
             flash("Unpublish the pattern before deleting it.", "error")
         else:
+            audit(user, "delete", "syllabus_pattern", pattern.id, f"Deleted draft pattern {pattern.name}")
             db.session.delete(pattern)
             db.session.commit()
             flash("Draft syllabus pattern deleted.", "success")
@@ -5330,6 +5503,8 @@ def admin_syllabus_import(pattern_id):
         if values["subject_type"] == "Optional" and re.fullmatch(r"\d+(\.0)?", choose):
             upsert_group_rule(pattern, values["faculty"], values["class_name"], values["semester"],
                               values["elective_group"], int(float(choose)))
+    audit(user, "import", "syllabus_pattern", pattern.id,
+          f"Imported {upload.filename} into {pattern.name}: {added} added, {updated} updated, {len(problems)} skipped")
     db.session.commit()
     flash(f"Import finished: {added} added, {updated} updated. All imported subjects are unverified until you verify them.", "success")
     for problem in problems[:8]:
@@ -5400,6 +5575,8 @@ def admin_syllabus_import_pdf(pattern_id):
         }, start + index)
     note = f"{datetime.now().strftime('%d-%m-%Y')}: {class_name} {semester} read from '{secure_filename(upload.filename)}' (stored as {stored_name})."
     pattern.source_note = ((pattern.source_note or "") + "\n" + note).strip()[:4000]
+    audit(user, "import", "syllabus_pattern", pattern.id,
+          f"Read {len(candidates)} draft subject(s) from PDF for {pattern.name}: {class_name} {semester}")
     db.session.commit()
     flash(f"{len(candidates)} subject row(s) read from the PDF as drafts. Check every name, code and credit against the PDF, mark optional subjects, then verify.", "success")
     return back_to_pattern(pattern, faculty, class_name, semester)
@@ -5566,6 +5743,47 @@ def class_subject_duplicate(faculty, class_name, semester, values, exclude_id=No
     return query.filter(or_(*conditions)).first()
 
 
+def official_subjects(offering):
+    """Every subject of a syllabus offering: compulsory first, then elective options."""
+    if not offering:
+        return []
+    return list(offering["compulsory"]) + [
+        subject for group in offering["groups"] for subject in group["subjects"]
+    ]
+
+
+def official_subject_conflict(offering, values):
+    """Why a teacher's subject clashes with the official list, or None."""
+    for official in official_subjects(offering):
+        if is_same_subject(values["subject_name"], values["course_code"], official.name, official.course_code):
+            return "This subject is already in the University official list for this semester."
+        if values["course_code"] and subject_identity("", values["course_code"])[0] == subject_identity("", official.course_code)[0]:
+            return (
+                f"Course code {official.course_code} belongs to the official subject '{official.name}'. "
+                "Send a correction request instead of adding it again."
+            )
+    return None
+
+
+def parse_correction_form(form):
+    reason = re.sub(r"\s+", " ", form.get("reason") or "").strip()
+    suggested = {
+        "suggested_name": re.sub(r"\s+", " ", form.get("suggested_name") or "").strip(),
+        "suggested_code": re.sub(r"\s+", " ", form.get("suggested_code") or "").strip().upper(),
+        "suggested_credits": (form.get("suggested_credits") or "").strip(),
+    }
+    if not reason:
+        return None, "Explain what is wrong with this official subject."
+    if len(reason) > 1000:
+        return None, "Please keep the explanation within 1,000 characters."
+    if len(suggested["suggested_name"]) > 200 or len(suggested["suggested_code"]) > 60:
+        return None, "The suggested name or course code is too long."
+    credits = suggested["suggested_credits"]
+    if credits and (not re.fullmatch(r"\d{1,2}(\.\d{1,2})?", credits) or float(credits) <= 0):
+        return None, "Suggested credits must be a number such as 2, 4 or 1.5."
+    return dict(reason=reason, **suggested), None
+
+
 def class_subject_scope(user):
     """(faculty, class_name, semester) chosen on the page, limited to what the user may manage."""
     if staff_sees_all_classes(user):
@@ -5623,6 +5841,10 @@ def class_subjects():
                 faculty, class_name, semester, values, exclude_id=subject.id if subject else None
             ):
                 error = "This subject name or course code already exists for this semester."
+            if not error:
+                error = official_subject_conflict(
+                    syllabus_offering(faculty, class_name, semester, current_academic_year()), values
+                )
             if error:
                 flash(error, "error")
                 return back()
@@ -5630,53 +5852,65 @@ def class_subjects():
                 count = ClassSubject.query.filter_by(
                     faculty=faculty, class_name=class_name, semester=semester
                 ).count()
-                db.session.add(ClassSubject(
+                new_subject = ClassSubject(
                     faculty=faculty, class_name=class_name, semester=semester,
                     sort_order=count + 1, is_active=True,
                     created_by_id=user.id, updated_by_id=user.id,
                     created_at=now, updated_at=now, **values,
-                ))
+                )
+                db.session.add(new_subject)
+                db.session.flush()
+                audit(user, "add", "class_subject", new_subject.id,
+                      f"Added {values['subject_name']} ({values['course_code'] or 'no code'}, {values['credits']} credits) "
+                      f"for {class_name} {semester}", **values)
                 message = f"Subject '{values['subject_name']}' added for {class_name} {semester_label(semester)}."
             else:
+                before = {field: getattr(subject, field) for field in values}
                 for field, value in values.items():
                     setattr(subject, field, value)
                 subject.updated_by_id = user.id
                 subject.updated_at = now
+                audit(user, "update", "class_subject", subject.id,
+                      f"Updated {values['subject_name']} for {class_name} {semester}", before=before, after=values)
                 message = "Subject updated. New SAC cards will use the updated list."
         elif action == "delete":
+            audit(user, "delete", "class_subject", subject.id,
+                  f"Deleted {subject.subject_name} ({subject.course_code or 'no code'}) from {class_name} {semester}")
             db.session.delete(subject)
             message = "Subject deleted. Cards already submitted keep their saved subjects."
         elif action == "toggle":
             subject.is_active = not subject.is_active
             subject.updated_by_id = user.id
             subject.updated_at = now
+            audit(user, "activate" if subject.is_active else "deactivate", "class_subject", subject.id,
+                  f"{'Activated' if subject.is_active else 'Deactivated'} {subject.subject_name} for {class_name} {semester}")
             message = "Subject is now active." if subject.is_active else "Subject is now inactive and hidden from students."
-        elif action == "import_official":
+        elif action == "request_correction":
             offering = syllabus_offering(faculty, class_name, semester, current_academic_year())
-            added = 0
-            if offering:
-                count = ClassSubject.query.filter_by(
-                    faculty=faculty, class_name=class_name, semester=semester
-                ).count()
-                for catalog in offering["compulsory"]:
-                    values = {
-                        "subject_name": catalog.name[:200],
-                        "course_code": (catalog.course_code or "").upper()[:60],
-                        "credits": catalog.credits or "",
-                    }
-                    if class_subject_duplicate(faculty, class_name, semester, values):
-                        continue
-                    added += 1
-                    db.session.add(ClassSubject(
-                        faculty=faculty, class_name=class_name, semester=semester,
-                        sort_order=count + added, is_active=True,
-                        created_by_id=user.id, updated_by_id=user.id,
-                        created_at=now, updated_at=now, **values,
-                    ))
-            message = (
-                f"{added} compulsory subject(s) copied from the published SPPU syllabus."
-                if offering else "No published SPPU syllabus is available for this class and semester."
+            official = db.session.get(SyllabusSubject, request.form.get("syllabus_subject_id", type=int))
+            # Only an official subject of this exact class and semester may be reported.
+            if not official or official.id not in {item.id for item in official_subjects(offering)}:
+                abort(404)
+            values, error = parse_correction_form(request.form)
+            if not error and SubjectCorrectionRequest.query.filter_by(
+                syllabus_subject_id=official.id, requested_by_id=user.id, status="Pending"
+            ).first():
+                error = "You already have a pending correction request for this subject."
+            if error:
+                flash(error, "error")
+                return back()
+            correction = SubjectCorrectionRequest(
+                syllabus_subject_id=official.id, faculty=faculty, class_name=class_name,
+                semester=semester, subject_name=official.name, course_code=official.course_code or "",
+                credits=official.credits or "", status="Pending", requested_by_id=user.id,
+                created_at=now, **values,
             )
+            db.session.add(correction)
+            db.session.flush()
+            audit(user, "request", "subject_correction", correction.id,
+                  f"Correction requested for official subject {official.name} ({official.course_code or 'no code'})",
+                  **values)
+            message = "Correction request sent to the admin. The official entry stays as it is until the admin reviews it."
         else:
             abort(400)
         try:
@@ -5704,6 +5938,17 @@ def class_subjects():
             ClassSubject.faculty, ClassSubject.class_name, ClassSubject.semester
         )
     }
+    offering = syllabus_offering(faculty, class_name, semester, current_academic_year())
+    corrections = SubjectCorrectionRequest.query.filter_by(
+        faculty=faculty, class_name=class_name, semester=semester,
+    ).order_by(SubjectCorrectionRequest.created_at.desc()).limit(50).all()
+    pending_ids = {item.syllabus_subject_id for item in corrections if item.status == "Pending"}
+    official_list = official_subjects(offering)
+    duplicate_ids = {
+        subject.id for subject in subjects_list
+        if any(is_same_subject(subject.subject_name, subject.course_code, item.name, item.course_code)
+               for item in official_list)
+    }
     return render_template(
         "class_subjects.html",
         faculty=faculty, class_name=class_name, semester=semester,
@@ -5712,7 +5957,12 @@ def class_subjects():
         total_credits=total_credits,
         sees_all=staff_sees_all_classes(user),
         subject_counts=counts,
-        official_available=bool(syllabus_offering(faculty, class_name, semester, current_academic_year())),
+        offering=offering,
+        official_list=official_list,
+        corrections=corrections,
+        pending_correction_ids=pending_ids,
+        duplicate_ids=duplicate_ids,
+        subject_source=class_subject_source,
     )
 
 
@@ -5742,6 +5992,9 @@ def admin_teachers():
             if not created:
                 flash("All class teacher logins already exist.", "success")
                 return redirect(url_for("admin_teachers"))
+            audit(user, "create", "staff_account", None,
+                  f"Created class teacher logins: {', '.join(sorted(created))}")
+            db.session.commit()
             temporary = {"list": sorted(created.items())}
         account = None if temporary else db.session.get(User, request.form.get("user_id", type=int))
         if temporary:
@@ -5756,6 +6009,8 @@ def admin_teachers():
             pass  # the new one-time passwords are shown below
         elif action == "toggle":
             account.is_active = not account.is_active
+            audit(user, "activate" if account.is_active else "deactivate", "staff_account", account.id,
+                  f"{'Activated' if account.is_active else 'Deactivated'} {account.username}")
             db.session.commit()
             flash(f"{account.username} is now {'active' if account.is_active else 'inactive'}.", "success")
             return redirect(url_for("admin_teachers"))
@@ -5763,6 +6018,8 @@ def admin_teachers():
             password = generate_temporary_password()
             account.password_hash = generate_password_hash(password)
             account.must_change_password = True
+            audit(user, "reset_password", "staff_account", account.id,
+                  f"Gave {account.username} a one-time password")
             db.session.commit()
             temporary = {"username": account.username, "password": password}
         elif action == "assign" and account.role == "teacher":
@@ -5771,6 +6028,8 @@ def admin_teachers():
             if faculty not in FACULTIES or class_name not in FACULTY_CLASSES[faculty]:
                 flash("Choose a valid faculty and class.", "error")
             else:
+                audit(user, "assign", "staff_account", account.id,
+                      f"Assigned {account.username} to {class_name} (was {account.assigned_class_name or 'none'})")
                 account.assigned_faculty = faculty
                 account.assigned_class_name = class_name
                 account.assigned_academic_year = None
@@ -5857,6 +6116,8 @@ def admin_scholarships():
             scheme = db.session.get(ScholarshipScheme, request.form.get("scheme_id", type=int)) or abort(404)
             scheme.is_active = not scheme.is_active
             scheme.updated_at = now
+            audit(user, "activate" if scheme.is_active else "deactivate", "scholarship_scheme", scheme.id,
+                  f"{'Activated' if scheme.is_active else 'Deactivated'} {scheme.scheme_name}")
             db.session.commit()
             flash(f"'{scheme.scheme_name}' is now {'active' if scheme.is_active else 'inactive'}.", "success")
             return redirect(url_for("admin_scholarships"))
@@ -5877,6 +6138,10 @@ def admin_scholarships():
         for field, value in values.items():
             setattr(scheme, field, value)
         scheme.updated_at = now
+        db.session.flush()
+        audit(user, action, "scholarship_scheme", scheme.id,
+              f"{'Added' if action == 'add' else 'Updated'} scheme {values['scheme_name']} ({values['department']})",
+              **values)
         try:
             db.session.commit()
         except IntegrityError:
@@ -5901,6 +6166,96 @@ def admin_scholarships():
         category_labels=SCHEME_CATEGORY_LABELS,
         scheme_category_keys=scheme_category_keys,
         eligibility_note=SCHOLARSHIP_ELIGIBILITY_NOTE,
+    )
+
+
+CORRECTION_STATUSES = ("Pending", "Resolved", "Dismissed")
+
+
+@app.route("/admin/subject-corrections", methods=["GET", "POST"])
+def admin_subject_corrections():
+    user, response = require_admin()
+    if response:
+        return response
+    if request.method == "POST":
+        correction = db.session.get(SubjectCorrectionRequest, request.form.get("request_id", type=int)) or abort(404)
+        action = request.form.get("action", "")
+        if action not in {"resolve", "dismiss"} or correction.status != "Pending":
+            abort(400)
+        note = re.sub(r"\s+", " ", request.form.get("admin_note") or "").strip()[:1000]
+        correction.status = "Resolved" if action == "resolve" else "Dismissed"
+        correction.admin_note = note
+        correction.resolved_by_id = user.id
+        correction.resolved_at = datetime.now(timezone.utc)
+        audit(user, action, "subject_correction", correction.id,
+              f"{correction.status} correction request for {correction.subject_name} "
+              f"({correction.class_name} {correction.semester})", admin_note=note)
+        db.session.commit()
+        flash(
+            "Request marked resolved. Correct the official entry on the SPPU Syllabus page if you have not yet."
+            if action == "resolve" else "Request dismissed.",
+            "success",
+        )
+        return redirect(url_for("admin_subject_corrections", status=request.args.get("status", "Pending")))
+    status = request.args.get("status", "Pending")
+    query = SubjectCorrectionRequest.query
+    if status in CORRECTION_STATUSES:
+        query = query.filter_by(status=status)
+    else:
+        status = "all"
+    requests_list = query.order_by(SubjectCorrectionRequest.created_at.desc()).limit(200).all()
+    pattern_ids = {
+        item.id: item.syllabus_subject.pattern_id
+        for item in requests_list if item.syllabus_subject is not None
+    }
+    return render_template(
+        "admin_subject_corrections.html",
+        requests_list=requests_list,
+        status=status,
+        statuses=CORRECTION_STATUSES,
+        pattern_ids=pattern_ids,
+        counts=dict(
+            db.session.query(SubjectCorrectionRequest.status, db.func.count(SubjectCorrectionRequest.id))
+            .group_by(SubjectCorrectionRequest.status).all()
+        ),
+    )
+
+
+AUDIT_ENTITY_LABELS = {
+    "syllabus_pattern": "University syllabus pattern",
+    "syllabus_subject": "University official subject",
+    "class_subject": "Class subject",
+    "subject_correction": "Subject correction request",
+    "scholarship_scheme": "Scholarship scheme",
+    "staff_account": "Staff account",
+}
+
+
+@app.route("/admin/audit-log")
+def admin_audit_log():
+    user, response = require_admin()
+    if response:
+        return response
+    entity = request.args.get("entity", "")
+    actor = request.args.get("actor", "").strip()[:80]
+    page = max(1, request.args.get("page", 1, type=int) or 1)
+    query = AuditLog.query
+    if entity in AUDIT_ENTITY_LABELS:
+        query = query.filter_by(entity_type=entity)
+    else:
+        entity = ""
+    if actor:
+        query = query.filter(AuditLog.actor_username.ilike(f"%{actor}%"))
+    pagination = query.order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).paginate(
+        page=page, per_page=50, error_out=False
+    )
+    return render_template(
+        "admin_audit_log.html",
+        pagination=pagination,
+        entity=entity,
+        actor=actor,
+        entity_labels=AUDIT_ENTITY_LABELS,
+        filter_args={key: value for key, value in {"entity": entity, "actor": actor}.items() if value},
     )
 
 
@@ -6241,6 +6596,10 @@ with app.app_context():
         },
         "syllabus_subject": {
             "option_label": "VARCHAR(100)",
+        },
+        "syllabus_pattern": {
+            "university_name": f"VARCHAR(150) DEFAULT '{DEFAULT_UNIVERSITY}'",
+            "effective_to": "INTEGER",
         },
         "student_subject": {
             "marks_obtained": "VARCHAR(20) DEFAULT ''",

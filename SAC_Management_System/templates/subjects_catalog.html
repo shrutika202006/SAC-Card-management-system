@@ -25,6 +25,19 @@
                 </tbody>
             </table>
         </div>
+        {% if extras %}
+        <h3 class="picker-heading">{{ icon('check', 18) }} Additional subjects <small>added by your class teacher / admin</small></h3>
+        <div class="table-wrap">
+            <table class="subject-table readonly-subjects">
+                <thead><tr><th>Course code</th><th>Subject name</th><th>Source</th><th>Credits</th></tr></thead>
+                <tbody>
+                {% for subject in extras %}
+                <tr><td data-label="Course code"><code>{{ subject.course_code or '—' }}</code></td><td data-label="Subject">{{ subject.subject_name }}</td><td data-label="Source">{{ subject_source(subject) }}</td><td data-label="Credits">{{ subject.credits or '—' }}</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endif %}
         {% if compulsory_credits %}<p class="muted credit-total">Compulsory credits: <strong>{{ compulsory_credits|round(1)|replace('.0', '') }}</strong></p>{% endif %}
 
         {% for group in offering.groups %}
