@@ -2690,6 +2690,17 @@ class ClassWiseTeacherFeatureTests(WorkflowFixture, unittest.TestCase):
         _, teacher = self.staff_login("teacher", "Hosted-Teacher-Pass-2026")
         self.assertEqual(teacher.status_code, 302)
 
+    def test_supabase_database_url_is_cleaned_for_psycopg(self):
+        url = ("postgres://postgres.abc:p%40ss@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres"
+               "?sslmode=require&supa=base-pooler.x")
+        cleaned = sac.clean_postgres_url(url)
+        self.assertEqual(cleaned, "postgresql+psycopg://postgres.abc:p%40ss@aws-0-ap-southeast-1"
+                                  ".pooler.supabase.com:6543/postgres?sslmode=require")
+        self.assertEqual(sac.database_engine_options(cleaned)["connect_args"], {"prepare_threshold": None})
+        session_pooler = sac.clean_postgres_url("postgresql://u:p@host.supabase.com:5432/postgres")
+        self.assertNotIn("connect_args", sac.database_engine_options(session_pooler))
+        self.assertEqual(sac.database_engine_options("sqlite:///x.db"), {"pool_pre_ping": True})
+
     def test_old_syllabus_pattern_stays_with_its_own_batches(self):
         with sac.app.app_context():
             old = sac.SyllabusPattern(name="Old Pattern", effective_from=2019, effective_to=2023,

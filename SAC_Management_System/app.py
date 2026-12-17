@@ -11,6 +11,7 @@ import secrets
 import uuid
 from io import BytesIO
 from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 import click
 from flask import (
     Flask,
@@ -140,7 +141,36 @@ FILES_IN_DATABASE = (
     os.getenv("STORE_UPLOADS_IN_DB", "").strip().lower() == "true" or bool(os.getenv("VERCEL"))
 )
 SECRET_KEY = os.getenv("SECRET_KEY")
-DATABASE_URL = os.getenv("DATABASE_URL")
+# Vercel's Supabase / Neon integrations add POSTGRES_URL instead of DATABASE_URL.
+DATABASE_URL = (os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL") or "").strip() or None
+SUPABASE_TRANSACTION_POOLER_PORT = 6543
+
+
+def clean_postgres_url(url):
+    """Use the psycopg driver and drop query options the driver rejects.
+
+    Supabase adds "supa=base-pooler.x" to its URLs; psycopg refuses unknown options.
+    """
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            url = "postgresql+psycopg://" + url[len(prefix):]
+            break
+    parts = urlsplit(url)
+    query = [(key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True) if key != "supa"]
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+
+
+def database_engine_options(url):
+    options = {"pool_pre_ping": True}
+    try:
+        port = urlsplit(url).port
+    except ValueError:
+        port = None
+    if url.startswith("postgresql+psycopg://") and port == SUPABASE_TRANSACTION_POOLER_PORT:
+        # A transaction pooler cannot keep prepared statements between requests.
+        options["connect_args"] = {"prepare_threshold": None}
+    return options
+
 
 if IS_PRODUCTION and not SECRET_KEY:
     raise RuntimeError("SECRET_KEY must be configured in production.")
@@ -182,21 +212,15 @@ app.config["DEBUG"] = False
 
 # Use DATABASE_URL if supplied; otherwise use a local SQLite database.
 if DATABASE_URL:
-    if DATABASE_URL.startswith("postgres://"):
-        DATABASE_URL = DATABASE_URL.replace(
-            "postgres://", "postgresql+psycopg://", 1
-        )
-    elif DATABASE_URL.startswith("postgresql://"):
-        DATABASE_URL = DATABASE_URL.replace(
-            "postgresql://", "postgresql+psycopg://", 1
-        )
+    if DATABASE_URL.startswith(("postgres://", "postgresql://", "postgresql+psycopg://")):
+        DATABASE_URL = clean_postgres_url(DATABASE_URL)
 else:
     sqlite_path = os.path.join(APP_DATA_DIR, "sac_management.db").replace("\\", "/")
     DATABASE_URL = f"sqlite:///{sqlite_path}"
 
 app.config["SQLALCHEMY_DATABASE_URI"] = DATABASE_URL
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
-app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"pool_pre_ping": True}
+app.config["SQLALCHEMY_ENGINE_OPTIONS"] = database_engine_options(DATABASE_URL)
 
 db = SQLAlchemy(app)
 
