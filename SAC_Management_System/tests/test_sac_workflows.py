@@ -2652,6 +2652,29 @@ class ClassWiseTeacherFeatureTests(WorkflowFixture, unittest.TestCase):
         teacher_page = fybcs.get("/staff/subjects").get_data(as_text=True)
         self.assertIn("Fixed as per PDF", teacher_page)
 
+    def test_reset_admin_password_command_unlocks_and_sets_password(self):
+        with sac.app.app_context():
+            admin = sac.User.query.filter_by(username="main-admin").one()
+            admin.failed_login_count = 5
+            admin.locked_until = sac.datetime.now(sac.timezone.utc) + sac.timedelta(minutes=15)
+            sac.db.session.commit()
+        runner = sac.app.test_cli_runner()
+        short = runner.invoke(args=["reset-admin-password", "--username", "main-admin"], input="short\nshort\n")
+        self.assertNotEqual(short.exit_code, 0)
+        missing = runner.invoke(args=["reset-admin-password", "--username", "fybcssac"],
+                                input="New-Admin-Pass-2026\nNew-Admin-Pass-2026\n")
+        self.assertIn("No admin account", missing.output)
+        done = runner.invoke(args=["reset-admin-password", "--username", "main-admin"],
+                             input="New-Admin-Pass-2026\nNew-Admin-Pass-2026\n")
+        self.assertEqual(done.exit_code, 0, done.output)
+        self.assertNotIn("New-Admin-Pass-2026", done.output)
+        _, old = self.staff_login("main-admin", "admin-password", admin=True)
+        self.assertEqual(old.status_code, 200)
+        _, new = self.staff_login("main-admin", "New-Admin-Pass-2026", admin=True)
+        self.assertEqual(new.status_code, 302)
+        with sac.app.app_context():
+            self.assertTrue(sac.AuditLog.query.filter_by(action="reset_password").first())
+
     def test_old_syllabus_pattern_stays_with_its_own_batches(self):
         with sac.app.app_context():
             old = sac.SyllabusPattern(name="Old Pattern", effective_from=2019, effective_to=2023,

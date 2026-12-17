@@ -6399,6 +6399,31 @@ def init_admin():
     click.echo("Initial admin account created. Change its password after first login.")
 
 
+@app.cli.command("reset-admin-password")
+@click.option("--username", default="admin", show_default=True, help="Admin account to reset.")
+def reset_admin_password(username):
+    """Set a new password for a forgotten admin login: flask --app app reset-admin-password
+
+    Point DATABASE_URL at the live database first. The password is typed hidden and
+    is never stored anywhere except as a hash. The account is also unlocked.
+    """
+    account = User.query.filter_by(username=username.strip()).first()
+    if not account or account.role != "admin":
+        raise click.ClickException(f"No admin account named '{username}' was found in this database.")
+    password = click.prompt("New admin password", hide_input=True, confirmation_prompt=True)
+    if len(password) < 12:
+        raise click.ClickException("Admin passwords must contain at least 12 characters.")
+    account.password_hash = generate_password_hash(password)
+    account.must_change_password = False
+    account.is_active = True
+    account.failed_login_count = 0
+    account.locked_until = None
+    audit(None, "reset_password", "staff_account", account.id,
+          f"Password of {account.username} reset from the server command line")
+    db.session.commit()
+    click.echo(f"Password for '{account.username}' updated and the account unlocked. You can log in now.")
+
+
 # --------------------------------------------------
 # Command to create an administrator account
 # --------------------------------------------------
