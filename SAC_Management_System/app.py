@@ -6692,8 +6692,16 @@ def ensure_local_admin(reset_passwords=True):
 
     Runs only from `python app.py` outside production, never under gunicorn.
     """
+    # A hosted site sets its own passwords (EASY_ADMIN_PASSWORD / EASY_TEACHER_PASSWORD),
+    # because the easy defaults are written in this public repository.
+    overrides = {
+        "admin": os.getenv("EASY_ADMIN_PASSWORD", "").strip(),
+        "teacher": os.getenv("EASY_TEACHER_PASSWORD", "").strip(),
+    }
     with app.app_context():
-        for username, password, role in LOCAL_STAFF_LOGINS:
+        for username, default_password, role in LOCAL_STAFF_LOGINS:
+            password = overrides.get(username) or default_password
+            shown_password = "(set in EASY_*_PASSWORD)" if overrides.get(username) else password
             account = User.query.filter_by(username=username).first()
             if account and account.role != role:
                 print(f"Local {role} skipped: '{username}' belongs to a {account.role} account.")
@@ -6713,7 +6721,7 @@ def ensure_local_admin(reset_passwords=True):
             account.assigned_class_name = ALL_CLASSES
             account.assigned_academic_year = None
             account.is_active = True
-            print(f"Local {role} login -> username: {username}  password: {password}")
+            print(f"Local {role} login -> username: {username}  password: {shown_password}")
         db.session.commit()
         print("Admin: /admin/login   Teacher: /teacher/login")
         load_bundled_syllabus(verify=DEMO_MODE, publish=DEMO_MODE)

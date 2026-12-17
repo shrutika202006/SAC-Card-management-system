@@ -2675,6 +2675,21 @@ class ClassWiseTeacherFeatureTests(WorkflowFixture, unittest.TestCase):
         with sac.app.app_context():
             self.assertTrue(sac.AuditLog.query.filter_by(action="reset_password").first())
 
+    def test_hosted_easy_logins_use_passwords_from_settings(self):
+        os.environ["EASY_ADMIN_PASSWORD"] = "Hosted-Admin-Pass-2026"
+        os.environ["EASY_TEACHER_PASSWORD"] = "Hosted-Teacher-Pass-2026"
+        try:
+            sac.ensure_local_admin(reset_passwords=False)
+        finally:
+            os.environ.pop("EASY_ADMIN_PASSWORD", None)
+            os.environ.pop("EASY_TEACHER_PASSWORD", None)
+        _, public_default = self.staff_login("admin", "admin@123", admin=True)
+        self.assertEqual(public_default.status_code, 200)
+        _, admin = self.staff_login("admin", "Hosted-Admin-Pass-2026", admin=True)
+        self.assertEqual(admin.status_code, 302)
+        _, teacher = self.staff_login("teacher", "Hosted-Teacher-Pass-2026")
+        self.assertEqual(teacher.status_code, 302)
+
     def test_old_syllabus_pattern_stays_with_its_own_batches(self):
         with sac.app.app_context():
             old = sac.SyllabusPattern(name="Old Pattern", effective_from=2019, effective_to=2023,
