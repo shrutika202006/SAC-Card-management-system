@@ -29,6 +29,27 @@
             </div>
         </header>
 
+        {% if can_reset_all %}
+        <section class="card admin-card">
+            <div class="ws-panel-head">
+                <h3>Same password for every teacher</h3>
+                <span class="muted">Admin only</span>
+            </div>
+            <form method="post" class="form-grid" data-confirm="Set this password for every active teacher login?">
+                {{ csrf_field() }}
+                <input type="hidden" name="action" value="set_common_teacher_password">
+                <label>Common password
+                    <input type="password" name="common_password" minlength="8" autocomplete="new-password" required>
+                </label>
+                <label>Repeat password
+                    <input type="password" name="confirm_common_password" minlength="8" autocomplete="new-password" required>
+                </label>
+                <div class="actions"><button class="btn" type="submit">{{ icon('key', 18) }} Set for all teachers</button></div>
+            </form>
+            <p class="muted">Every class teacher login will use this one password. Anyone who knows it can open any class, so give separate passwords when the portal goes into real use.</p>
+        </section>
+        {% endif %}
+
         {% if temporary %}
         <section class="temp-password-card" role="alert">
             <span class="temp-icon">{{ icon('key', 22) }}</span>

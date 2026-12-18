@@ -2720,6 +2720,27 @@ class ClassWiseTeacherFeatureTests(WorkflowFixture, unittest.TestCase):
         _, old_login = self.staff_login("fybcssac", self.created_logins["fybcssac"])
         self.assertEqual(old_login.status_code, 200)
 
+    def test_admin_sets_one_common_password_for_all_teachers(self):
+        admin, _ = self.staff_login("main-admin", "admin-password", admin=True)
+        mismatch = admin.post("/admin/teachers", data={
+            "action": "set_common_teacher_password",
+            "common_password": "teacher@123", "confirm_common_password": "teacher@124",
+        })
+        self.assertEqual(mismatch.status_code, 302)
+        _, still_old = self.staff_login("sybcssac", "teacher@123")
+        self.assertEqual(still_old.status_code, 200)
+        admin.post("/admin/teachers", data={
+            "action": "set_common_teacher_password",
+            "common_password": "teacher@123", "confirm_common_password": "teacher@123",
+        })
+        for username in ("fybcssac", "tybcomsac", "fyhomesciencesac"):
+            _, login = self.staff_login(username, "teacher@123")
+            self.assertEqual(login.status_code, 302, username)
+        with sac.app.app_context():
+            self.assertFalse(sac.User.query.filter_by(username="fybcssac").first().must_change_password)
+        _, admin_unchanged = self.staff_login("main-admin", "admin-password", admin=True)
+        self.assertEqual(admin_unchanged.status_code, 302)
+
     def test_old_syllabus_pattern_stays_with_its_own_batches(self):
         with sac.app.app_context():
             old = sac.SyllabusPattern(name="Old Pattern", effective_from=2019, effective_to=2023,

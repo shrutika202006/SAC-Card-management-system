@@ -6024,6 +6024,32 @@ def admin_teachers():
                   f"Created class teacher logins: {', '.join(sorted(created))}")
             db.session.commit()
             temporary = {"list": sorted(created.items())}
+        elif action == "set_common_teacher_password":
+            if not staff_sees_all_classes(user):
+                abort(404)
+            common = request.form.get("common_password", "")
+            if len(common) < 8:
+                flash("The common teacher password must contain at least 8 characters.", "error")
+                return redirect(url_for("admin_teachers"))
+            if common != request.form.get("confirm_common_password", ""):
+                flash("The two passwords do not match.", "error")
+                return redirect(url_for("admin_teachers"))
+            teachers = (
+                User.query.filter(User.role == "teacher", User.is_active.is_(True), User.id != user.id)
+                .order_by(User.username).all()
+            )
+            common_hash = generate_password_hash(common)
+            for teacher in teachers:
+                teacher.password_hash = common_hash
+                teacher.must_change_password = False
+                teacher.failed_login_count = 0
+                teacher.locked_until = None
+            audit(user, "reset_password", "staff_account", None,
+                  f"Set one common password for {len(teachers)} teacher logins",
+                  usernames=[teacher.username for teacher in teachers])
+            db.session.commit()
+            flash(f"All {len(teachers)} active teacher logins now use the password you entered.", "success")
+            return redirect(url_for("admin_teachers"))
         elif action == "reset_all_teachers":
             if not staff_sees_all_classes(user):
                 abort(404)
