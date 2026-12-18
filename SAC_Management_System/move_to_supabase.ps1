@@ -20,6 +20,12 @@ function Read-DatabaseLink([string]$label) {
     }
     if ($value -notmatch '^postgres(ql)?(\+psycopg)?://[^/\s]+@[^/\s]+/\S*$') {
         Write-Host "Hi link barobar nahi. Ti 'postgresql://' kiwa 'postgres://' ne suru vhayla havi aani tyat '@' asava." -ForegroundColor Red
+        if ($value.Length -eq 0) {
+            Write-Host "Kahich paste zale nahi (0 akshare): link copy zalich nahi. Parat copy kara." -ForegroundColor Red
+        } else {
+            $startsRight = $value.StartsWith("postgres")
+            Write-Host ("Paste zalele: {0} akshare; 'postgres' ne suru hote: {1}" -f $value.Length, $startsRight) -ForegroundColor Red
+        }
         exit 1
     }
     return $value
