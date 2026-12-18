@@ -141,8 +141,12 @@ FILES_IN_DATABASE = (
     os.getenv("STORE_UPLOADS_IN_DB", "").strip().lower() == "true" or bool(os.getenv("VERCEL"))
 )
 SECRET_KEY = os.getenv("SECRET_KEY")
+# SAC_DATABASE_URL wins, so a site whose DATABASE_URL is managed by a Vercel integration
+# can move to another database without disconnecting the old one (it stays as a backup).
 # Vercel's Supabase / Neon integrations add POSTGRES_URL instead of DATABASE_URL.
-DATABASE_URL = (os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL") or "").strip() or None
+DATABASE_URL = (
+    os.getenv("SAC_DATABASE_URL") or os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL") or ""
+).strip() or None
 SUPABASE_TRANSACTION_POOLER_PORT = 6543
 
 
@@ -678,7 +682,7 @@ def ensure_sac_record_identity_index():
 
 class Subject(db.Model):
     id = db.Column(db.Integer, primary_key=True)
-    vertical = db.Column(db.String(10), nullable=False)
+    vertical = db.Column(db.String(150), nullable=False)
     name = db.Column(db.String(150), nullable=False)
     code = db.Column(db.String(60), default="")
     basket_title = db.Column(db.String(150), default="")
@@ -884,7 +888,7 @@ class StudentSubject(db.Model):
         db.ForeignKey("sac_record.id"),
         nullable=False
     )
-    vertical = db.Column(db.String(10), nullable=False)
+    vertical = db.Column(db.String(150), nullable=False)
     name = db.Column(db.String(150), nullable=False)
     code = db.Column(db.String(60), default="")
     basket_title = db.Column(db.String(150), default="")
@@ -6689,6 +6693,16 @@ with app.app_context():
                 connection.execute(text(
                     "ALTER TABLE sac_record ALTER COLUMN pass_status TYPE VARCHAR(30)"
                 ))
+            # University baskets such as "Vocational Skill (VSC)" are longer than 10 letters.
+            for vertical_table in ("subject", "student_subject"):
+                vertical_length = connection.execute(text(
+                    "SELECT character_maximum_length FROM information_schema.columns "
+                    "WHERE table_name = :table AND column_name = 'vertical'"
+                ), {"table": vertical_table}).scalar()
+                if vertical_length is not None and vertical_length < 150:
+                    connection.execute(text(
+                        f"ALTER TABLE {vertical_table} ALTER COLUMN vertical TYPE VARCHAR(150)"
+                    ))
         # Record which faculty and class each existing card belongs to (only fills blanks).
         connection.execute(text(
             "UPDATE sac_record SET faculty = (SELECT student.faculty FROM student "
