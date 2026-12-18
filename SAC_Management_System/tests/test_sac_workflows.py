@@ -2741,6 +2741,39 @@ class ClassWiseTeacherFeatureTests(WorkflowFixture, unittest.TestCase):
         _, admin_unchanged = self.staff_login("main-admin", "admin-password", admin=True)
         self.assertEqual(admin_unchanged.status_code, 302)
 
+    def test_admin_creates_and_edits_teacher_logins(self):
+        admin, _ = self.staff_login("main-admin", "admin-password", admin=True)
+        admin.post("/admin/teachers", data={
+            "action": "create_teacher", "new_username": "Priya.FYBCS", "class_name": "FYBCS",
+            "new_password": "priya-pass-1", "confirm_new_password": "priya-pass-1",
+        })
+        _, priya = self.staff_login("priya.fybcs", "priya-pass-1")
+        self.assertEqual(priya.status_code, 302)
+        taken = admin.post("/admin/teachers", data={
+            "action": "create_teacher", "new_username": "fybcssac", "class_name": "FYBCS",
+            "new_password": "another-pass", "confirm_new_password": "another-pass",
+        }, follow_redirects=True)
+        self.assertIn("already taken", taken.get_data(as_text=True))
+        with sac.app.app_context():
+            fybcs_id = sac.User.query.filter_by(username="fybcssac").first().id
+        admin.post("/admin/teachers", data={
+            "action": "edit_login", "user_id": fybcs_id, "new_username": "fybcs.teacher",
+            "new_password": "fybcs-pass-2026", "confirm_new_password": "fybcs-pass-2026",
+        })
+        _, renamed = self.staff_login("fybcs.teacher", "fybcs-pass-2026")
+        self.assertEqual(renamed.status_code, 302)
+        _, old_name = self.staff_login("fybcssac", "fybcs-pass-2026")
+        self.assertEqual(old_name.status_code, 200)
+        with sac.app.app_context():
+            self.assertFalse(sac.User.query.get(fybcs_id).must_change_password)
+            self.assertEqual(sac.ensure_class_teacher_accounts(), {})  # no second FYBCS login
+            self.assertIsNone(sac.User.query.filter_by(username="fybcssac").first())
+        page = admin.get("/admin/teachers").get_data(as_text=True)
+        self.assertNotIn("missing login", page)
+        admin.post("/admin/teachers", data={"action": "edit_login", "user_id": fybcs_id, "new_username": "fybcs.teacher"})
+        _, same_password = self.staff_login("fybcs.teacher", "fybcs-pass-2026")
+        self.assertEqual(same_password.status_code, 302)
+
     def test_old_syllabus_pattern_stays_with_its_own_batches(self):
         with sac.app.app_context():
             old = sac.SyllabusPattern(name="Old Pattern", effective_from=2019, effective_to=2023,

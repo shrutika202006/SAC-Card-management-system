@@ -1678,6 +1678,18 @@ CLASS_TEACHER_ACCOUNTS = tuple(
 )
 
 
+STAFF_USERNAME_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{2,59}")
+
+
+def classes_with_teacher():
+    """Classes that already have a teacher login, whatever its username."""
+    return {
+        class_name for (class_name,) in
+        db.session.query(User.assigned_class_name).filter(User.role == "teacher").all()
+        if class_name
+    }
+
+
 def ensure_class_teacher_accounts():
     """Create the missing class teacher logins (one per faculty and year).
 
@@ -1689,6 +1701,7 @@ def ensure_class_teacher_accounts():
         user.username: user
         for user in User.query.filter(User.username.in_(usernames)).all()
     }
+    covered_classes = classes_with_teacher()
     created = {}
     now = datetime.now(timezone.utc)
     for faculty, class_name, username in CLASS_TEACHER_ACCOUNTS:
@@ -1697,6 +1710,8 @@ def ensure_class_teacher_accounts():
             if account.role != "teacher":
                 app.logger.warning("Class teacher login %s skipped: the username belongs to a %s account.", username, account.role)
             continue
+        if class_name in covered_classes:
+            continue  # the admin renamed this class's login; do not add a second one
         password = class_teacher_initial_password(class_name)
         db.session.add(User(
             username=username,
@@ -6024,6 +6039,40 @@ def admin_teachers():
                   f"Created class teacher logins: {', '.join(sorted(created))}")
             db.session.commit()
             temporary = {"list": sorted(created.items())}
+        elif action == "create_teacher":
+            if not staff_sees_all_classes(user):
+                abort(404)
+            username = request.form.get("new_username", "").strip().lower()
+            password = request.form.get("new_password", "")
+            class_choice = request.form.get("class_name", "").strip()
+            faculty = next((name for name, classes in FACULTY_CLASSES.items() if class_choice in classes), None)
+            error = None
+            if not STAFF_USERNAME_PATTERN.fullmatch(username):
+                error = "Username: 3-60 small letters or numbers (. _ - allowed), starting with a letter or number."
+            elif User.query.filter(db.func.lower(User.username) == username).first():
+                error = f"The username {username} is already taken."
+            elif len(password) < 8:
+                error = "The password must contain at least 8 characters."
+            elif password != request.form.get("confirm_new_password", ""):
+                error = "The two passwords do not match."
+            elif class_choice != ALL_CLASSES and not faculty:
+                error = "Choose a class for the new teacher."
+            if error:
+                flash(error, "error")
+                return redirect(url_for("admin_teachers"))
+            teacher = User(
+                username=username, role="teacher", password_hash=generate_password_hash(password),
+                assigned_faculty=ALL_CLASSES if class_choice == ALL_CLASSES else faculty,
+                assigned_class_name=class_choice, assigned_academic_year=None,
+                is_active=True, must_change_password=False, created_at=datetime.now(timezone.utc),
+            )
+            db.session.add(teacher)
+            db.session.flush()
+            audit(user, "create", "staff_account", teacher.id,
+                  f"Created teacher login {username} for {'all classes' if class_choice == ALL_CLASSES else class_choice}")
+            db.session.commit()
+            flash(f"Teacher login {username} created. It can log in now with the password you set.", "success")
+            return redirect(url_for("admin_teachers"))
         elif action == "set_common_teacher_password":
             if not staff_sees_all_classes(user):
                 abort(404)
@@ -6099,6 +6148,41 @@ def admin_teachers():
                   f"Gave {account.username} a one-time password")
             db.session.commit()
             temporary = {"username": account.username, "password": password}
+        elif action == "edit_login":
+            if account.role != "teacher":
+                abort(404)
+            new_username = request.form.get("new_username", "").strip().lower()
+            new_password = request.form.get("new_password", "")
+            error = None
+            rename = bool(new_username) and new_username != account.username
+            if rename and not STAFF_USERNAME_PATTERN.fullmatch(new_username):
+                error = "Username: 3-60 small letters or numbers (. _ - allowed), starting with a letter or number."
+            elif rename and User.query.filter(db.func.lower(User.username) == new_username).first():
+                error = f"The username {new_username} is already taken."
+            elif new_password and len(new_password) < 8:
+                error = "The password must contain at least 8 characters."
+            elif new_password and new_password != request.form.get("confirm_new_password", ""):
+                error = "The two passwords do not match."
+            elif not rename and not new_password:
+                error = "Type a new username or a new password to change."
+            if error:
+                flash(error, "error")
+                return redirect(url_for("admin_teachers"))
+            changes = []
+            if rename:
+                changes.append(f"username {account.username} -> {new_username}")
+                account.username = new_username
+            if new_password:
+                account.password_hash = generate_password_hash(new_password)
+                account.must_change_password = False
+                account.failed_login_count = 0
+                account.locked_until = None
+                changes.append("password set by the admin")
+            audit(user, "update", "staff_account", account.id, f"Edited {account.username}: {'; '.join(changes)}")
+            db.session.commit()
+            flash(f"Saved. {account.username} can log in with "
+                  f"{'the new password' if new_password else 'the same password as before'}.", "success")
+            return redirect(url_for("admin_teachers"))
         elif action == "assign" and account.role == "teacher":
             faculty = request.form.get("faculty", "").strip()
             class_name = request.form.get("class_name", "").strip()
@@ -6136,7 +6220,11 @@ def admin_teachers():
         .filter(Student.is_deleted.is_(False)).group_by(Student.class_name).all()
     )
     existing_usernames = {account.username for account in accounts}
-    missing = [username for _, _, username in CLASS_TEACHER_ACCOUNTS if username not in existing_usernames]
+    covered_classes = classes_with_teacher()
+    missing = [
+        username for _, class_name, username in CLASS_TEACHER_ACCOUNTS
+        if username not in existing_usernames and class_name not in covered_classes
+    ]
     semester_mapping = [
         {
             "year": YEAR_LABELS[index],
@@ -6154,6 +6242,7 @@ def admin_teachers():
         semester_mapping=semester_mapping,
         class_usernames={class_name: username for _, class_name, username in CLASS_TEACHER_ACCOUNTS},
         can_reset_all=staff_sees_all_classes(user),
+        all_classes=ALL_CLASSES,
     )
 
 
