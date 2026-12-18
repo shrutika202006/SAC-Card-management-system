@@ -6438,7 +6438,10 @@ def reset_admin_password(username):
     account = User.query.filter_by(username=username.strip()).first()
     if not account or account.role != "admin":
         raise click.ClickException(f"No admin account named '{username}' was found in this database.")
-    password = click.prompt("New admin password", hide_input=True, confirmation_prompt=True)
+    # A wrapper script may pass the password through the environment (read with visible * there).
+    password = os.environ.pop("SAC_NEW_ADMIN_PASSWORD", "") or click.prompt(
+        "New admin password", hide_input=True, confirmation_prompt=True
+    )
     if len(password) < 12:
         raise click.ClickException("Admin passwords must contain at least 12 characters.")
     account.password_hash = generate_password_hash(password)

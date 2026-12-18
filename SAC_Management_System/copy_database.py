@@ -25,6 +25,20 @@ def host_of(engine):
     return engine.url.host or engine.url.database or "local file"
 
 
+def counts_match(source, target, tables, source_tables, target_tables):
+    with source.connect() as src, target.connect() as dst:
+        for table in tables:
+            if table.name not in source_tables:
+                continue
+            if table.name not in target_tables:
+                return False
+            old = src.execute(select(func.count()).select_from(table)).scalar()
+            new = dst.execute(select(func.count()).select_from(table)).scalar()
+            if old != new:
+                return False
+    return True
+
+
 def main():
     source_url = os.environ.pop("SAC_COPY_FROM", "").strip()
     target_url = os.environ.pop("SAC_COPY_TO", "").strip()
@@ -50,12 +64,18 @@ def main():
 
     with target.connect() as conn:
         existing = set(inspect(conn).get_table_names())
-        for table in tables:
-            if table.name in existing and conn.execute(select(func.count()).select_from(table)).scalar():
-                sys.exit(
-                    f"The new database already has data in '{table.name}'. "
-                    "Nothing was copied, so no data was overwritten."
-                )
+        filled = [
+            table.name for table in tables
+            if table.name in existing and conn.execute(select(func.count()).select_from(table)).scalar()
+        ]
+    if filled:
+        if counts_match(source, target, tables, source_tables, existing):
+            print("Already copied earlier: every table has the same number of rows in both databases.")
+            return
+        sys.exit(
+            f"The new database already has different data in '{filled[0]}'. "
+            "Nothing was copied, so no data was overwritten."
+        )
 
     sac.db.metadata.create_all(target)
 
