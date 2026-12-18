@@ -6024,6 +6024,29 @@ def admin_teachers():
                   f"Created class teacher logins: {', '.join(sorted(created))}")
             db.session.commit()
             temporary = {"list": sorted(created.items())}
+        elif action == "reset_all_teachers":
+            if not staff_sees_all_classes(user):
+                abort(404)
+            teachers = (
+                User.query.filter(User.role == "teacher", User.is_active.is_(True), User.id != user.id)
+                .order_by(User.username).all()
+            )
+            if not teachers:
+                flash("There are no active teacher logins to reset.", "error")
+                return redirect(url_for("admin_teachers"))
+            new_passwords = []
+            for teacher in teachers:
+                password = generate_temporary_password()
+                teacher.password_hash = generate_password_hash(password)
+                teacher.must_change_password = True
+                teacher.failed_login_count = 0
+                teacher.locked_until = None
+                new_passwords.append((teacher.username, password))
+            audit(user, "reset_password", "staff_account", None,
+                  f"Gave {len(teachers)} teacher logins new one-time passwords",
+                  usernames=[name for name, _ in new_passwords])
+            db.session.commit()
+            temporary = {"list": new_passwords, "title": "New one-time passwords for every teacher login"}
         account = None if temporary else db.session.get(User, request.form.get("user_id", type=int))
         if temporary:
             pass
@@ -6033,7 +6056,7 @@ def admin_teachers():
                 user, account.assigned_faculty, account.assigned_class_name))
         ):
             abort(404)
-        if action == "create_missing":
+        if action in {"create_missing", "reset_all_teachers"}:
             pass  # the new one-time passwords are shown below
         elif action == "toggle":
             account.is_active = not account.is_active
@@ -6104,6 +6127,7 @@ def admin_teachers():
         missing=missing if staff_sees_all_classes(user) else [],
         semester_mapping=semester_mapping,
         class_usernames={class_name: username for _, class_name, username in CLASS_TEACHER_ACCOUNTS},
+        can_reset_all=staff_sees_all_classes(user),
     )
 
 

@@ -2701,6 +2701,25 @@ class ClassWiseTeacherFeatureTests(WorkflowFixture, unittest.TestCase):
         self.assertNotIn("connect_args", sac.database_engine_options(session_pooler))
         self.assertEqual(sac.database_engine_options("sqlite:///x.db"), {"pool_pre_ping": True})
 
+    def test_admin_resets_every_teacher_password_at_once(self):
+        admin, _ = self.staff_login("main-admin", "admin-password", admin=True)
+        with sac.app.app_context():
+            teacher_count = sac.User.query.filter_by(role="teacher", is_active=True).count()
+        page = admin.post("/admin/teachers", data={"action": "reset_all_teachers"})
+        self.assertEqual(page.status_code, 200)
+        html = page.get_data(as_text=True)
+        self.assertIn("New one-time passwords for every teacher login", html)
+        with sac.app.app_context():
+            teachers = sac.User.query.filter_by(role="teacher", is_active=True).all()
+            self.assertEqual(len(teachers), teacher_count)
+            self.assertTrue(all(teacher.must_change_password for teacher in teachers))
+            self.assertTrue(sac.AuditLog.query.filter_by(action="reset_password").count())
+        fybcs_password = html.split("<td>fybcssac</td><td><code>", 1)[1].split("</code>", 1)[0]
+        _, login = self.staff_login("fybcssac", fybcs_password)
+        self.assertEqual(login.status_code, 302)
+        _, old_login = self.staff_login("fybcssac", self.created_logins["fybcssac"])
+        self.assertEqual(old_login.status_code, 200)
+
     def test_old_syllabus_pattern_stays_with_its_own_batches(self):
         with sac.app.app_context():
             old = sac.SyllabusPattern(name="Old Pattern", effective_from=2019, effective_to=2023,

@@ -11,6 +11,7 @@
                 <h2>Teacher Accounts</h2>
                 <p class="ws-sub">One login per faculty and year. Each class teacher sees only the students of that class.</p>
             </div>
+            <div class="ws-actions">
             {% if missing %}
             <form method="post">
                 {{ csrf_field() }}
@@ -18,6 +19,14 @@
                 <button class="btn" type="submit">{{ icon('plus', 18) }} Create {{ missing|length }} missing login(s)</button>
             </form>
             {% endif %}
+            {% if can_reset_all %}
+            <form method="post" data-confirm="Give every active teacher login a new one-time password? Their current passwords stop working.">
+                {{ csrf_field() }}
+                <input type="hidden" name="action" value="reset_all_teachers">
+                <button class="tool-btn tool-lg" type="submit">{{ icon('key', 18) }} Reset all teacher passwords</button>
+            </form>
+            {% endif %}
+            </div>
         </header>
 
         {% if temporary %}
@@ -25,7 +34,7 @@
             <span class="temp-icon">{{ icon('key', 22) }}</span>
             <div>
                 {% if temporary.list %}
-                <strong>One-time passwords for the new logins</strong>
+                <strong>{{ temporary.title or "One-time passwords for the new logins" }}</strong>
                 <div class="table-wrap"><table class="admin-table compact-table" data-copy>
                     {% for name, password in temporary.list %}<tr><td>{{ name }}</td><td><code>{{ password }}</code></td></tr>{% endfor %}
                 </table></div>
