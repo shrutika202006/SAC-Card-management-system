@@ -14,8 +14,8 @@ function Read-DatabaseLink([string]$label) {
     $value = $value -replace '^\s*(SAC_DATABASE_URL|DATABASE_URL|POSTGRES_URL)\s*=\s*', ''
     $value = $value -replace "^\s*psql\s+", ''
     $value = $value.Trim().Trim('"').Trim("'").Trim()
-    if ($value -match '\[YOUR-PASSWORD\]') {
-        Write-Host "Link madhe [YOUR-PASSWORD] ajun aahe. Tithe Supabase project cha database password taka." -ForegroundColor Red
+    if ($value -match '\[YOUR-[A-Z-]*PASSWORD\]') {
+        Write-Host "Link madhe [YOUR-...PASSWORD] ajun aahe. Tithe Supabase project cha database password taka." -ForegroundColor Red
         exit 1
     }
     if ($value -notmatch '^postgres(ql)?(\+psycopg)?://[^/\s]+@[^/\s]+/\S*$') {
