@@ -1681,13 +1681,20 @@ CLASS_TEACHER_ACCOUNTS = tuple(
 STAFF_USERNAME_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{2,59}")
 
 
-def classes_with_teacher():
-    """Classes that already have a teacher login, whatever its username."""
-    return {
-        class_name for (class_name,) in
-        db.session.query(User.assigned_class_name).filter(User.role == "teacher").all()
-        if class_name
-    }
+RENAME_LOGIN_ACTION = "rename_login"
+
+
+def renamed_class_logins():
+    """Standard class login names the admin renamed; they must not be created again."""
+    names = set()
+    for (details,) in db.session.query(AuditLog.details).filter(
+        AuditLog.action == RENAME_LOGIN_ACTION, AuditLog.entity_type == "staff_account"
+    ).all():
+        try:
+            names.add(json.loads(details or "{}").get("old_username", ""))
+        except ValueError:
+            continue
+    return names
 
 
 def ensure_class_teacher_accounts():
@@ -1701,7 +1708,7 @@ def ensure_class_teacher_accounts():
         user.username: user
         for user in User.query.filter(User.username.in_(usernames)).all()
     }
-    covered_classes = classes_with_teacher()
+    renamed = renamed_class_logins()
     created = {}
     now = datetime.now(timezone.utc)
     for faculty, class_name, username in CLASS_TEACHER_ACCOUNTS:
@@ -1710,7 +1717,7 @@ def ensure_class_teacher_accounts():
             if account.role != "teacher":
                 app.logger.warning("Class teacher login %s skipped: the username belongs to a %s account.", username, account.role)
             continue
-        if class_name in covered_classes:
+        if username in renamed:
             continue  # the admin renamed this class's login; do not add a second one
         password = class_teacher_initial_password(class_name)
         db.session.add(User(
@@ -6169,8 +6176,9 @@ def admin_teachers():
                 flash(error, "error")
                 return redirect(url_for("admin_teachers"))
             changes = []
+            old_username = account.username
             if rename:
-                changes.append(f"username {account.username} -> {new_username}")
+                changes.append(f"username {old_username} -> {new_username}")
                 account.username = new_username
             if new_password:
                 account.password_hash = generate_password_hash(new_password)
@@ -6178,7 +6186,8 @@ def admin_teachers():
                 account.failed_login_count = 0
                 account.locked_until = None
                 changes.append("password set by the admin")
-            audit(user, "update", "staff_account", account.id, f"Edited {account.username}: {'; '.join(changes)}")
+            audit(user, RENAME_LOGIN_ACTION if rename else "update", "staff_account", account.id,
+                  f"Edited {account.username}: {'; '.join(changes)}", old_username=old_username)
             db.session.commit()
             flash(f"Saved. {account.username} can log in with "
                   f"{'the new password' if new_password else 'the same password as before'}.", "success")
@@ -6220,10 +6229,10 @@ def admin_teachers():
         .filter(Student.is_deleted.is_(False)).group_by(Student.class_name).all()
     )
     existing_usernames = {account.username for account in accounts}
-    covered_classes = classes_with_teacher()
+    renamed = renamed_class_logins()
     missing = [
-        username for _, class_name, username in CLASS_TEACHER_ACCOUNTS
-        if username not in existing_usernames and class_name not in covered_classes
+        username for _, _, username in CLASS_TEACHER_ACCOUNTS
+        if username not in existing_usernames and username not in renamed
     ]
     semester_mapping = [
         {
