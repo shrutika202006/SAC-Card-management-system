@@ -1792,6 +1792,46 @@ def staff_assignment_filter(query, user, student_model=Student):
 # Faculty-wise and year-wise class teacher accounts
 # --------------------------------------------------
 
+def simple_class_teacher_username(class_name):
+    """TYBCS -> tybcs, TY Home Science -> tyhomescience, FYBCom -> fybcom."""
+    return re.sub(r"[^a-z0-9]", "", class_name.lower())
+
+
+def ensure_simple_class_teachers(reset_passwords=False):
+    """Ensure one class-scoped teacher login (<class> / <class>@123) exists for every stream & class."""
+    created = 0
+    for faculty, class_names in FACULTY_CLASSES.items():
+        for class_name in class_names:
+            username = simple_class_teacher_username(class_name)
+            password = f"{username}@123"
+            account = User.query.filter(db.func.lower(User.username) == username).first()
+            if account:
+                if account.role != "teacher":
+                    continue
+                account.assigned_faculty = faculty
+                account.assigned_class_name = class_name
+                account.assigned_specialisation = None
+                account.assigned_academic_year = None
+                if reset_passwords:
+                    account.password_hash = generate_password_hash(password)
+                    account.must_change_password = False
+                continue
+            db.session.add(User(
+                username=username,
+                password_hash=generate_password_hash(password),
+                role="teacher",
+                assigned_faculty=faculty,
+                assigned_class_name=class_name,
+                assigned_specialisation=None,
+                assigned_academic_year=None,
+                is_active=True,
+                must_change_password=False,
+            ))
+            created += 1
+    db.session.commit()
+    return created
+
+
 def class_teacher_username(class_name):
     """FYBCS -> fybcssac, TYBSc -> tybscsac, FY Home Science -> fyhomesciencesac."""
     return re.sub(r"[^a-z0-9]", "", class_name.lower()) + "sac"
@@ -7745,6 +7785,7 @@ def ensure_local_admin(reset_passwords=True):
         db.session.commit()
         print("Admin: /admin/login   Teacher: /teacher/login")
         load_bundled_syllabus(verify=True, publish=True)
+        ensure_simple_class_teachers(reset_passwords=False)
 
 
 def seed_demo_data():
@@ -7818,13 +7859,15 @@ elif EASY_STAFF_LOGINS:
         try:
             ensure_local_admin(reset_passwords=False)
             load_bundled_syllabus(verify=True, publish=True)
+            ensure_simple_class_teachers(reset_passwords=False)
         except (IntegrityError, SQLAlchemyError):
             db.session.rollback()
 elif IS_PRODUCTION:
-    # Production (Vercel / Render): ensure bundled official syllabi are published automatically.
+    # Production (Vercel / Render): ensure bundled official syllabi and class teachers exist.
     with app.app_context():
         try:
             load_bundled_syllabus(verify=True, publish=True)
+            ensure_simple_class_teachers(reset_passwords=False)
         except (IntegrityError, SQLAlchemyError):
             db.session.rollback()
 
