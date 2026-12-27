@@ -77,6 +77,44 @@
                 </form>
             </section>
         </div>
+
+        <section class="card admin-card">
+            <div class="ws-panel-head">
+                <h3>B.Sc. Specialisations</h3>
+                <span class="muted">Students can choose only enabled specialisations. Disabling keeps existing records and syllabus data.</span>
+            </div>
+            <div class="table-wrap">
+                <table class="admin-table compact-table">
+                    <thead><tr><th>Specialisation</th><th>Subjects</th><th>Published Semesters</th><th>Students</th><th>Status</th><th></th></tr></thead>
+                    <tbody>
+                    {% for spec in bsc_specialisations %}
+                    {% set st = bsc_stats.get(spec.name, {}) %}
+                    <tr>
+                        <td><strong>{{ spec.name }}</strong></td>
+                        <td>{{ st.get('subjects', 0) }}</td>
+                        <td>{{ st.get('published_scopes', 0) }}</td>
+                        <td>{{ st.get('students', 0) }}</td>
+                        <td><span class="badge {{ 'status-approved' if spec.is_enabled else 'status-draft' }}">{{ 'Enabled' if spec.is_enabled else 'Disabled' }}</span></td>
+                        <td>
+                            <form method="post" action="{{ url_for('admin_bsc_specialisations') }}">{{ csrf_field() }}
+                                <input type="hidden" name="action" value="toggle">
+                                <input type="hidden" name="specialisation_id" value="{{ spec.id }}">
+                                <button class="tool-btn">{{ 'Disable' if spec.is_enabled else 'Enable' }}</button>
+                            </form>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <form method="post" action="{{ url_for('admin_bsc_specialisations') }}" class="rule-row">{{ csrf_field() }}
+                <input type="hidden" name="action" value="add">
+                <label>Add college-approved specialisation
+                    <input name="name" maxlength="80" placeholder="e.g. Biotechnology" required>
+                </label>
+                <button class="tool-btn">{{ icon('plus', 15) }} Add (disabled)</button>
+            </form>
+        </section>
     </div>
 </div>
 {% endblock %}

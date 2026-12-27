@@ -287,6 +287,8 @@ input:focus, select:focus, textarea:focus {
 
 /* tables */
 .table-wrap {
+    width: 100%;
+    overflow-x: auto;
     border: 1px solid var(--o-line);
     border-radius: var(--o-radius);
     -webkit-overflow-scrolling: touch;
@@ -1823,20 +1825,38 @@ input[type="file"] { min-height: var(--o-control-h); padding: 8px; font-size: 15
 .teacher-filters .btn, .teacher-filters .tool-btn { justify-content: center; }
 .stats-grid.stats-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 1100px) { .stats-grid.stats-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-/* The teacher list fits a laptop screen without sideways scrolling, so Actions stay visible. */
+/* Wide 11-column teacher/SAC table scrolls horizontally inside .table-wrap without overlapping headers. */
 @media (min-width: 901px) {
-    .admin-table.teacher-table { min-width: 0; table-layout: fixed; width: 100%; }
-    .teacher-table th:nth-child(2) { width: auto; }
-    .teacher-table th:nth-child(3) { width: 13%; }
-    .teacher-table th:nth-child(4) { width: 15%; }
-    .teacher-table th:nth-child(5) { width: 13%; }
-    .teacher-table th:nth-child(6) { width: 11%; }
-    .teacher-table th:nth-child(7) { width: 15%; }
-    .teacher-table td { overflow-wrap: anywhere; }
+    .admin-table.teacher-table {
+        table-layout: auto;
+        width: 100%;
+        min-width: 1280px;
+    }
+    .teacher-table th {
+        white-space: nowrap;
+        vertical-align: middle;
+        padding: 12px 14px;
+        text-align: left;
+    }
+    .teacher-table td {
+        padding: 12px 14px;
+        vertical-align: middle;
+        overflow-wrap: break-word;
+    }
     .admin-table.teacher-table td { white-space: normal !important; }
-    .teacher-table td:first-child, .teacher-table th:first-child { width: 64px; }
-    .teacher-table th:last-child, .teacher-table td:last-child { width: 132px; }
-    .teacher-table .admin-actions { flex-direction: column; align-items: stretch; gap: 6px; min-width: 0; }
+    .teacher-table th:nth-child(1), .teacher-table td:nth-child(1) { min-width: 68px; text-align: center; }
+    .teacher-table th:nth-child(2), .teacher-table td:nth-child(2) { min-width: 210px; }
+    .teacher-table th:nth-child(3), .teacher-table td:nth-child(3) { min-width: 150px; }
+    .teacher-table th:nth-child(4), .teacher-table td:nth-child(4) { min-width: 140px; }
+    .teacher-table th:nth-child(5), .teacher-table td:nth-child(5) { min-width: 100px; }
+    .teacher-table th:nth-child(6), .teacher-table td:nth-child(6) { min-width: 140px; }
+    .teacher-table th:nth-child(7), .teacher-table td:nth-child(7) { min-width: 130px; }
+    .teacher-table th:nth-child(8), .teacher-table td:nth-child(8) { min-width: 160px; }
+    .teacher-table th:nth-child(9), .teacher-table td:nth-child(9) { min-width: 130px; white-space: nowrap !important; }
+    .teacher-table th:nth-child(10), .teacher-table td:nth-child(10) { min-width: 115px; text-align: center; }
+    .teacher-table th:nth-child(11), .teacher-table td:nth-child(11) { min-width: 145px; text-align: center; }
+    .teacher-table .student-cell { display: flex; align-items: center; gap: 10px; }
+    .teacher-table .admin-actions { flex-direction: column; align-items: stretch; gap: 6px; min-width: 110px; }
     .teacher-table .admin-actions > a:not(.mini-btn) { text-align: center; }
     .teacher-table .row-edit > summary { width: 100%; }
 }

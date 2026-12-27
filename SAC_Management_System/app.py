@@ -1,4 +1,5 @@
 import io
+import hashlib
 import json
 import math
 from html import escape as html_escape
@@ -233,7 +234,7 @@ db = SQLAlchemy(app)
 # --------------------------------------------------
 
 TRUST_NAME = "Agricultural Development Trust's"
-COLLEGE = "Sharadabai Pawar Mahila Arts, Commerce and Science College"
+COLLEGE = "Shardabai Pawar Arts, Commerce and Science College"
 ADDRESS = "Shardanagar, Malegaon Bk., Baramati, Pune, Maharashtra"
 DEFAULT_UNIVERSITY = "Savitribai Phule Pune University"
 
@@ -311,6 +312,11 @@ FACULTY_CLASSES = {
     "B.Voc.": ("FYBVoc", "SYBVoc", "TYBVoc"),
 }
 
+BSC_SPECIALISATION_NAMES = (
+    "Botany", "Zoology", "Physics", "Microbiology", "Mathematics", "Statistics", "Chemistry",
+)
+BSC_FACULTY = "B.Sc."
+
 MAX_IMAGE_SIZE = 15 * 1024 * 1024
 STORED_IMAGE_MAX_SIDE = {"photo": 1200, "signature": 1000}
 IMAGE_COLUMNS = {
@@ -339,9 +345,14 @@ APPLICATION_FILTERS = {
     "rejected": ("Rejected",),
     "archived": (),
 }
+SUBMITTED_SAC_STATUSES = (
+    "Submitted", "Under Verification", "Teacher Approved",
+    "Approved", "Rejected", "Correction Required",
+)
 # For a class teacher, "approved" includes cards they approved that await the admin's
 # final approval, and "pending" means cards waiting for the teacher's own decision.
 TEACHER_STATUS_FILTERS = {
+    "submitted": SUBMITTED_SAC_STATUSES,
     "pending": ("Submitted", "Under Verification"),
     "approved": ("Teacher Approved", "Approved"),
     "rejected": ("Rejected",),
@@ -371,6 +382,7 @@ PROFILE_FIELDS = (
     "father_name",
     "faculty",
     "class_name",
+    "specialisation",
     "roll_no",
     "mobile",
     "parent_mobile",
@@ -409,6 +421,7 @@ PROFILE_FIELD_LABELS = {
     "father_name": "Father name",
     "faculty": "Faculty / Stream",
     "class_name": "Class / Academic Year",
+    "specialisation": "B.Sc. specialisation",
     "roll_no": "Roll number",
     "mobile": "Student mobile",
     "parent_mobile": "Parent's mobile",
@@ -492,6 +505,7 @@ class User(db.Model):
     role = db.Column(db.String(20), default="student", nullable=False)
     assigned_faculty = db.Column(db.String(100), nullable=True)
     assigned_class_name = db.Column(db.String(100), nullable=True)
+    assigned_specialisation = db.Column(db.String(80), nullable=True)
     assigned_academic_year = db.Column(db.String(20), nullable=True)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
     must_change_password = db.Column(db.Boolean, nullable=False, default=False)
@@ -528,6 +542,7 @@ class Student(db.Model):
     guardian_name = db.Column(db.String(150), default="")
     faculty = db.Column(db.String(100), default="Science")
     class_name = db.Column(db.String(100), default="")
+    specialisation = db.Column(db.String(80), nullable=True)
     roll_no = db.Column(db.String(30), default="")
     mobile = db.Column(db.String(20), default="")
     parent_mobile = db.Column(db.String(20), default="")
@@ -630,6 +645,7 @@ class SACRecord(db.Model):
     # Faculty and class the card was created for (a snapshot; the profile may change later).
     faculty = db.Column(db.String(100), nullable=True)
     class_name = db.Column(db.String(100), nullable=True)
+    specialisation = db.Column(db.String(80), nullable=True)
     # Selected MahaDBT scheme; scholarship_type keeps the scheme name as it was when saved.
     scholarship_scheme_id = db.Column(db.Integer, db.ForeignKey("scholarship_scheme.id"), nullable=True)
     scholarship_department = db.Column(db.String(150), nullable=True)
@@ -781,6 +797,8 @@ class SyllabusSubject(db.Model):
     faculty = db.Column(db.String(100), nullable=False)
     class_name = db.Column(db.String(100), nullable=False)
     semester = db.Column(db.String(30), nullable=False)
+    specialisation = db.Column(db.String(80), nullable=True)
+    identity_key = db.Column(db.String(160), nullable=False, default="")
     category = db.Column(db.String(60), default="")
     name = db.Column(db.String(200), nullable=False)
     course_code = db.Column(db.String(60), default="")
@@ -803,9 +821,44 @@ class ElectiveGroupRule(db.Model):
     faculty = db.Column(db.String(100), nullable=False)
     class_name = db.Column(db.String(100), nullable=False)
     semester = db.Column(db.String(30), nullable=False)
+    specialisation = db.Column(db.String(80), nullable=True)
     group_key = db.Column(db.String(60), nullable=False)
     title = db.Column(db.String(150), default="")
     choose_count = db.Column(db.Integer, nullable=False, default=1)
+
+
+class BScSpecialisation(db.Model):
+    """College-approved B.Sc. specialisations; syllabus availability is separate."""
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(80), nullable=False, unique=True)
+    is_enabled = db.Column(db.Boolean, nullable=False, default=False)
+    updated_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+
+class SyllabusPublication(db.Model):
+    """B.Sc. publication is limited to one specialisation and semester."""
+    id = db.Column(db.Integer, primary_key=True)
+    pattern_id = db.Column(db.Integer, db.ForeignKey("syllabus_pattern.id"), nullable=False)
+    faculty = db.Column(db.String(100), nullable=False)
+    specialisation = db.Column(db.String(80), nullable=False)
+    class_name = db.Column(db.String(100), nullable=False)
+    semester = db.Column(db.String(30), nullable=False)
+    is_published = db.Column(db.Boolean, nullable=False, default=False)
+    published_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    __table_args__ = (db.UniqueConstraint("pattern_id", "faculty", "specialisation", "class_name", "semester", name="uq_syllabus_publication_scope"),)
+
+
+class SyllabusImportLog(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    pattern_id = db.Column(db.Integer, db.ForeignKey("syllabus_pattern.id"), nullable=False)
+    filename = db.Column(db.String(255), nullable=False)
+    faculty = db.Column(db.String(100), nullable=True)
+    specialisation = db.Column(db.String(80), nullable=True)
+    added = db.Column(db.Integer, nullable=False, default=0)
+    updated = db.Column(db.Integer, nullable=False, default=0)
+    skipped = db.Column(db.Integer, nullable=False, default=0)
+    details = db.Column(db.Text, nullable=False, default="")
+    imported_at = db.Column(db.DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
 
 
 class SubjectCorrectionRequest(db.Model):
@@ -910,6 +963,46 @@ def profile_form_values(student):
     }
 
 
+def enabled_bsc_specialisations():
+    return [row.name for row in BScSpecialisation.query.filter_by(is_enabled=True).order_by(BScSpecialisation.name).all()]
+
+
+def canonical_bsc_specialisation(name, *, enabled_only=False):
+    name = (name or "").strip()
+    if not name:
+        return None
+    row = BScSpecialisation.query.filter(db.func.lower(BScSpecialisation.name) == name.lower()).first()
+    if not row or (enabled_only and not row.is_enabled):
+        return None
+    return row.name
+
+
+def valid_bsc_specialisation(name, *, enabled_only=False):
+    return canonical_bsc_specialisation(name, enabled_only=enabled_only) is not None
+
+
+def record_specialisation(record):
+    """Specialisation snapshot for B.Sc. cards (falls back to profile if unset)."""
+    if not record:
+        return None
+    faculty, _class_name = record_class(record)
+    if faculty != BSC_FACULTY:
+        return None
+    spec = (record.specialisation or "").strip()
+    if not spec and record.student and record.student.faculty == BSC_FACULTY:
+        spec = (record.student.specialisation or "").strip()
+    return canonical_bsc_specialisation(spec) or (spec or None)
+
+
+def syllabus_identity(values):
+    """Stable identity; option and group preserve legitimate same-code choices."""
+    code = re.sub(r"[^a-z0-9]", "", (values.get("course_code") or "").lower())
+    group = re.sub(r"\s+", " ", (values.get("elective_group") or "").strip().lower())
+    option = re.sub(r"\s+", " ", (values.get("option_label") or "").strip().lower())
+    fallback = re.sub(r"\s+", " ", (values.get("name") or "").strip().lower()) if not code else ""
+    return hashlib.sha256("|".join((code, group, option, fallback)).encode("utf-8")).hexdigest()
+
+
 @app.template_filter("mask_aadhaar")
 def mask_aadhaar_number(value):
     value = str(value or "")
@@ -936,6 +1029,7 @@ def validate_profile_values(values, photo_available, require_photo=False, studen
         "father_name": 150,
         "faculty": 100,
         "class_name": 100,
+        "specialisation": 80,
         "roll_no": 30,
         "mobile": 20,
         "parent_mobile": 20,
@@ -955,6 +1049,15 @@ def validate_profile_values(values, photo_available, require_photo=False, studen
     class_name = (values.get("class_name") or "").strip()
     if faculty and class_name not in FACULTY_CLASSES.get(faculty, ()):
         errors["class_name"] = "Please select a class valid for the chosen faculty."
+    specialisation = (values.get("specialisation") or "").strip()
+    if faculty == BSC_FACULTY:
+        if specialisation and not valid_bsc_specialisation(specialisation, enabled_only=True):
+            if not student or student.specialisation != specialisation:
+                errors["specialisation"] = "Choose a college-approved B.Sc. specialisation."
+        elif not specialisation and enabled_bsc_specialisations():
+            errors["specialisation"] = "Choose your B.Sc. specialisation."
+    elif specialisation:
+        errors["specialisation"] = "Specialisation applies only to B.Sc. students."
     gender = (values.get("gender") or "").strip()
     if gender and gender not in {"Female", "Male", "Other"}:
         errors["gender"] = "Please select a valid gender."
@@ -1483,8 +1586,14 @@ def admission_year_for(class_name, academic_year):
     return int(match.group(1)) - class_year_index(class_name)
 
 
-def applicable_syllabus_pattern(faculty, class_name, semester, academic_year):
+def applicable_syllabus_pattern(faculty, class_name, semester, academic_year, specialisation=None):
     """Latest published pattern that applies to this batch and has verified subjects."""
+    if faculty == BSC_FACULTY:
+        specialisation = canonical_bsc_specialisation(specialisation, enabled_only=True)
+        if not specialisation:
+            return None
+    else:
+        specialisation = None
     admission_year = admission_year_for(class_name, academic_year)
     query = SyllabusPattern.query.filter_by(status="Published")
     if admission_year:
@@ -1493,28 +1602,38 @@ def applicable_syllabus_pattern(faculty, class_name, semester, academic_year):
             or_(SyllabusPattern.effective_to.is_(None), SyllabusPattern.effective_to >= admission_year),
         )
     for pattern in query.order_by(SyllabusPattern.effective_from.desc()).all():
+        scope = {"specialisation": specialisation if faculty == BSC_FACULTY else None}
         has_subjects = SyllabusSubject.query.filter_by(
             pattern_id=pattern.id, faculty=faculty, class_name=class_name,
-            semester=semester, is_verified=True,
+            semester=semester, is_verified=True, **scope,
         ).first()
-        if has_subjects:
+        published_scope = (faculty != BSC_FACULTY or SyllabusPublication.query.filter_by(
+            pattern_id=pattern.id, faculty=faculty, specialisation=specialisation,
+            class_name=class_name, semester=semester, is_published=True,
+        ).first() is not None)
+        if has_subjects and published_scope:
             return pattern
     return None
 
 
-def syllabus_offering(faculty, class_name, semester, academic_year):
+def syllabus_offering(faculty, class_name, semester, academic_year, specialisation=None):
     """Compulsory subjects and elective groups for one class and semester, or None."""
-    pattern = applicable_syllabus_pattern(faculty, class_name, semester, academic_year)
+    if faculty == BSC_FACULTY:
+        specialisation = canonical_bsc_specialisation(specialisation, enabled_only=True)
+    else:
+        specialisation = None
+    pattern = applicable_syllabus_pattern(faculty, class_name, semester, academic_year, specialisation)
     if not pattern:
         return None
+    scope = {"specialisation": specialisation if faculty == BSC_FACULTY else None}
     subjects = SyllabusSubject.query.filter_by(
         pattern_id=pattern.id, faculty=faculty, class_name=class_name,
-        semester=semester, is_verified=True,
+        semester=semester, is_verified=True, **scope,
     ).order_by(SyllabusSubject.sort_order, SyllabusSubject.id).all()
     rules = {
         rule.group_key: rule
         for rule in ElectiveGroupRule.query.filter_by(
-            pattern_id=pattern.id, faculty=faculty, class_name=class_name, semester=semester,
+            pattern_id=pattern.id, faculty=faculty, class_name=class_name, semester=semester, **scope,
         )
     }
     compulsory, groups = [], {}
@@ -1564,6 +1683,10 @@ def is_same_subject(name_a, code_a, name_b, code_b):
 
 def additional_class_subjects(faculty, class_name, semester, offering):
     """Active teacher/admin subjects that are not already in the official offering."""
+    if faculty == BSC_FACULTY:
+        # Legacy class subjects have no specialisation and cannot be safely
+        # assigned to every B.Sc. student.
+        return []
     class_list = active_class_subjects(faculty, class_name, semester)
     if not offering:
         return class_list
@@ -1585,8 +1708,10 @@ def class_subject_source(subject):
     return "Admin" if creator is not None and creator.role == "admin" else "Teacher"
 
 
-def syllabus_status_label(faculty, class_name, semester, academic_year):
-    return "Published" if syllabus_offering(faculty, class_name, semester, academic_year) else "Pending Syllabus Verification"
+def syllabus_status_label(faculty, class_name, semester, academic_year, specialisation=None):
+    return "Published" if syllabus_offering(
+        faculty, class_name, semester, academic_year, specialisation
+    ) else "Pending Syllabus Verification"
 
 
 def owns_record(user, record):
@@ -1620,6 +1745,7 @@ def staff_can_access_student(user, student):
         return True
     assigned_faculty = (getattr(user, "assigned_faculty", None) or "").strip()
     assigned_class = (getattr(user, "assigned_class_name", None) or "").strip()
+    assigned_spec = (getattr(user, "assigned_specialisation", None) or "").strip()
     assigned_year = (getattr(user, "assigned_academic_year", None) or "").strip()
     if not assigned_faculty or not assigned_class:
         return False
@@ -1627,6 +1753,9 @@ def staff_can_access_student(user, student):
         return False
     if assigned_class and (student.class_name or "").strip().lower() != assigned_class.lower():
         return False
+    if assigned_faculty == BSC_FACULTY and assigned_spec:
+        if (student.specialisation or "").strip().lower() != assigned_spec.lower():
+            return False
     if assigned_year:
         latest_years = [record.academic_year for record in student.sac_records]
         if assigned_year not in latest_years:
@@ -1643,14 +1772,20 @@ def staff_class_username(class_name, admin=False):
 def staff_assignment_filter(query, user, student_model=Student):
     faculty = (getattr(user, "assigned_faculty", None) or "").strip()
     class_name = (getattr(user, "assigned_class_name", None) or "").strip()
+    specialisation = (getattr(user, "assigned_specialisation", None) or "").strip()
     if faculty == ALL_CLASSES:
         return query
     if not faculty or not class_name:
         return query.filter(False)
-    return query.filter(
+    query = query.filter(
         db.func.lower(student_model.faculty) == faculty.lower(),
         db.func.lower(student_model.class_name) == class_name.lower(),
     )
+    if faculty == BSC_FACULTY and specialisation:
+        query = query.filter(
+            db.func.lower(db.func.coalesce(student_model.specialisation, "")) == specialisation.lower()
+        )
+    return query
 
 
 # --------------------------------------------------
@@ -1742,12 +1877,79 @@ def ensure_class_teacher_accounts():
     return created
 
 
-def staff_can_manage_class(user, faculty, class_name):
+def standard_class_teacher_username(class_name):
+    """FYBCS -> fybcs, TYBSc -> tybsc, FY Home Science -> fyhomescience."""
+    return re.sub(r"[^a-z0-9]", "", class_name.lower())
+
+
+STANDARD_CLASS_TEACHER_ACCOUNTS = tuple(
+    (faculty, class_name, standard_class_teacher_username(class_name))
+    for faculty, class_names in FACULTY_CLASSES.items()
+    for class_name in class_names
+)
+
+
+def provision_standard_class_teachers():
+    """Create missing lowercase class-identifier teacher logins (<class>@123).
+
+    Existing accounts are never modified or overwritten. Passwords are stored
+    strictly as Werkzeug password hashes with must_change_password=True and are
+    never logged or returned in plaintext.
+    Returns (created_usernames, conflicts).
+    """
+    usernames = [username for _, _, username in STANDARD_CLASS_TEACHER_ACCOUNTS]
+    existing = {
+        user.username.lower(): user
+        for user in User.query.filter(db.func.lower(User.username).in_(usernames)).all()
+    }
+    renamed = renamed_class_logins()
+    created = []
+    conflicts = []
+    now = datetime.now(timezone.utc)
+    for faculty, class_name, username in STANDARD_CLASS_TEACHER_ACCOUNTS:
+        account = existing.get(username.lower())
+        if account:
+            conflicts.append((username, account.role, account.assigned_class_name or ""))
+            continue
+        if username in renamed:
+            continue
+        initial_password = f"{username}@123"
+        db.session.add(User(
+            username=username,
+            password_hash=generate_password_hash(initial_password),
+            role="teacher",
+            assigned_faculty=faculty,
+            assigned_class_name=class_name,
+            assigned_specialisation=None,
+            assigned_academic_year=None,
+            is_active=True,
+            must_change_password=True,
+            created_at=now,
+        ))
+        created.append(username)
+    if created:
+        try:
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            return [], conflicts
+    return created, conflicts
+
+
+def staff_can_manage_class(user, faculty, class_name, specialisation=None):
     """Whether this staff member may manage the given faculty and class (subjects, students)."""
     if not is_teacher(user):
         return False
     if staff_sees_all_classes(user):
         return True
+    assigned_spec = (getattr(user, "assigned_specialisation", None) or "").strip()
+    if (
+        (user.assigned_faculty or "").strip() == BSC_FACULTY
+        and assigned_spec
+        and specialisation is not None
+        and (specialisation or "").strip().lower() != assigned_spec.lower()
+    ):
+        return False
     return (
         (user.assigned_faculty or "").strip().lower() == (faculty or "").strip().lower()
         and (user.assigned_class_name or "").strip().lower() == (class_name or "").strip().lower()
@@ -2049,6 +2251,8 @@ def register():
             user = User(
                 username=f"student-{uuid.uuid4().hex}",
                 email=email,
+                role="student",
+                is_active=True,
                 password_hash=generate_password_hash(password)
             )
             user.student = Student(name=student_name)
@@ -2109,10 +2313,10 @@ def login():
         user = User.query.filter(
             db.func.lower(User.email) == identity.lower()
         ).first()
-        if not user:
-            user = User.query.filter_by(
-                username=identity,
-                email=None,
+        if not user and identity:
+            user = User.query.filter(
+                User.role == "student",
+                db.func.lower(User.username) == identity.lower(),
             ).first()
 
         if (
@@ -2586,7 +2790,7 @@ def teacher_login():
     if request.method == "POST":
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
-        user = User.query.filter_by(username=username).first()
+        user = User.query.filter(db.func.lower(User.username) == username.lower()).first() if username else None
         role_allowed = (
             user.role == "admin"
             if request.endpoint == "admin_login"
@@ -2696,6 +2900,8 @@ def profile():
             )
         if form_values["class_name"] not in FACULTY_CLASSES.get(form_values["faculty"], ()):
             form_values["class_name"] = FACULTY_CLASSES[form_values["faculty"]][0]
+        if form_values["faculty"] != BSC_FACULTY:
+            form_values["specialisation"] = ""
         upload = request.files.get("student_photo")
         has_upload = bool(upload and upload.filename)
         photo_available = bool(
@@ -2732,6 +2938,7 @@ def profile():
                 completion_errors=completion_errors,
                 profile_field_labels=PROFILE_FIELD_LABELS,
                 records=records,
+                bsc_specialisations=enabled_bsc_specialisations(),
             )
 
         old_photo = student.photo_filename
@@ -2807,6 +3014,7 @@ def profile():
         completion_errors=completion_errors,
         profile_field_labels=PROFILE_FIELD_LABELS,
         records=records,
+        bsc_specialisations=enabled_bsc_specialisations(),
     )
 
 
@@ -2873,6 +3081,7 @@ def new_sac():
             "semester": request.form.get("semester", "").strip(),
             "faculty": request.form.get("faculty", "").strip(),
             "class_name": request.form.get("class_name", "").strip(),
+            "specialisation": request.form.get("specialisation", "").strip(),
         }
         if not form_values["faculty"]:
             form_values["faculty"] = (
@@ -2880,6 +3089,11 @@ def new_sac():
             )
         if form_values["faculty"] not in FACULTIES:
             form_values["faculty"] = "B.Sc."
+        if form_values["faculty"] == BSC_FACULTY:
+            if not form_values["specialisation"]:
+                form_values["specialisation"] = (user.student.specialisation or "").strip()
+        else:
+            form_values["specialisation"] = ""
         if not form_values["class_name"]:
             form_values["class_name"] = (
                 user.student.class_name
@@ -2902,6 +3116,15 @@ def new_sac():
             field_errors["faculty"] = "Please choose a valid faculty."
         if form_values["class_name"] not in FACULTY_CLASSES.get(form_values["faculty"], ()):
             field_errors["class_name"] = "Please choose a valid class."
+        if form_values["faculty"] == BSC_FACULTY:
+            spec = form_values["specialisation"]
+            canonical_spec = canonical_bsc_specialisation(spec, enabled_only=True)
+            if spec and not canonical_spec:
+                field_errors["specialisation"] = "Choose a college-approved B.Sc. specialisation."
+            elif not spec and enabled_bsc_specialisations():
+                field_errors["specialisation"] = "Choose your B.Sc. specialisation."
+            elif canonical_spec:
+                form_values["specialisation"] = canonical_spec
         if field_errors:
             return render_template(
                 "new_sac.html",
@@ -2910,6 +3133,7 @@ def new_sac():
                 class_semester_options=class_semester_map(),
                 faculties=FACULTIES,
                 academic_year_options=academic_year_options,
+                bsc_specialisations=enabled_bsc_specialisations(),
             )
 
         try:
@@ -2939,10 +3163,12 @@ def new_sac():
             course_name=form_values["faculty"],
             faculty=form_values["faculty"],
             class_name=form_values["class_name"],
+            specialisation=form_values["specialisation"] or None,
             student_photo=student_photo_filename(user.student),
         )
         user.student.faculty = form_values["faculty"]
         user.student.class_name = form_values["class_name"]
+        user.student.specialisation = form_values["specialisation"] or None
         user.student.current_semester = form_values["semester"]
 
         db.session.add(record)
@@ -2999,11 +3225,13 @@ def new_sac():
             "semester": (class_semesters(user.student.class_name) or ("",))[0],
             "faculty": user.student.faculty,
             "class_name": user.student.class_name,
+            "specialisation": user.student.specialisation or "",
         },
         field_errors={},
         class_semester_options=class_semester_map(),
         faculties=FACULTIES,
         academic_year_options=academic_year_options,
+        bsc_specialisations=enabled_bsc_specialisations(),
     )
 
 
@@ -3169,9 +3397,12 @@ def subjects(sac_id):
 
     student = record.student
     faculty, class_name = record_class(record)
+    specialisation = record_specialisation(record)
     # University official subjects, plus the extra subjects the class teacher or
     # admin added for this exact class and semester (duplicates shown once).
-    offering = syllabus_offering(faculty, class_name, record.semester, record.academic_year)
+    offering = syllabus_offering(
+        faculty, class_name, record.semester, record.academic_year, specialisation
+    )
     extras = additional_class_subjects(faculty, class_name, record.semester, offering)
     if offering:
         return catalog_subjects_page(record, offering, extras)
@@ -3310,7 +3541,9 @@ def copy_class_subjects(record, class_subjects):
 
 def card_needs_elective_choice(record):
     faculty, class_name = record_class(record)
-    offering = syllabus_offering(faculty, class_name, record.semester, record.academic_year)
+    offering = syllabus_offering(
+        faculty, class_name, record.semester, record.academic_year, record_specialisation(record)
+    )
     return bool(offering and offering["groups"])
 
 
@@ -3321,7 +3554,9 @@ def fill_card_subjects(record):
     picks the electives on the subjects page.
     """
     faculty, class_name = record_class(record)
-    offering = syllabus_offering(faculty, class_name, record.semester, record.academic_year)
+    offering = syllabus_offering(
+        faculty, class_name, record.semester, record.academic_year, record_specialisation(record)
+    )
     extras = additional_class_subjects(faculty, class_name, record.semester, offering)
     if offering and offering["groups"]:
         return False
@@ -3428,7 +3663,10 @@ def syllabus_api():
     class_name = request.args.get("class_name", "")
     semester = request.args.get("semester", "")
     academic_year = request.args.get("academic_year", "")
-    offering = syllabus_offering(faculty, class_name, semester, academic_year)
+    specialisation = request.args.get("specialisation", "").strip() or None
+    if faculty != BSC_FACULTY:
+        specialisation = None
+    offering = syllabus_offering(faculty, class_name, semester, academic_year, specialisation)
     extras = additional_class_subjects(faculty, class_name, semester, offering)
     extra_dicts = [
         {"name": subject.subject_name, "course_code": subject.course_code,
@@ -3872,8 +4110,13 @@ def admin_dashboard():
 
 
 TEACHER_DASHBOARD_STATUSES = {
-    "all": "All", "pending": "Pending", "approved": "Approved", "rejected": "Rejected",
-    "correction": "Correction required", "draft": "Draft", "none": "No application",
+    "submitted": "All submitted", "pending": "Pending", "approved": "Approved",
+    "rejected": "Rejected", "correction": "Correction required",
+    "all": "All", "draft": "Draft", "none": "No application",
+}
+TEACHER_SUBMITTED_DASHBOARD_STATUSES = {
+    "submitted": "All submitted", "pending": "Pending", "approved": "Approved",
+    "rejected": "Rejected", "correction": "Correction required",
 }
 
 
@@ -3886,11 +4129,13 @@ def teacher_dashboard():
         abort(403)
 
     sees_all = staff_sees_all_classes(user)
+    available_statuses = TEACHER_DASHBOARD_STATUSES if sees_all else TEACHER_SUBMITTED_DASHBOARD_STATUSES
+    default_status = "all" if sees_all else "submitted"
     search = request.args.get("q", "").strip()[:120]
     page = max(1, request.args.get("page", 1, type=int) or 1)
-    status = request.args.get("status", "all").strip().lower()
-    if status not in TEACHER_DASHBOARD_STATUSES:
-        status = "all"
+    status = request.args.get("status", default_status).strip().lower()
+    if status not in available_statuses:
+        status = default_status
     selected_faculty = request.args.get("faculty", "").strip() if sees_all else ""
     if selected_faculty not in FACULTIES:
         selected_faculty = ""
@@ -3929,8 +4174,10 @@ def teacher_dashboard():
     scope_record_conditions = list(record_conditions)
     if status in TEACHER_STATUS_FILTERS:
         record_conditions.append(SACRecord.status.in_(TEACHER_STATUS_FILTERS[status]))
+    elif not sees_all:
+        record_conditions.append(SACRecord.status.in_(SUBMITTED_SAC_STATUSES))
 
-    if status == "none":
+    if status == "none" and sees_all:
         students = students.filter(~Student.sac_records.any(db.and_(*record_conditions)))
     elif len(record_conditions) > 1:
         students = students.filter(Student.sac_records.any(db.and_(*record_conditions)))
@@ -3950,7 +4197,7 @@ def teacher_dashboard():
     latest_records = {}
     approved_student_ids = set()
     if student_ids:
-        if status == "none":
+        if status == "none" and sees_all:
             matching = []
         else:
             matching = SACRecord.query.filter(
@@ -3976,6 +4223,7 @@ def teacher_dashboard():
         scope_records = scope_records.filter(Student.class_name == selected_class)
     stats = {
         "students": scope_students.count(),
+        "submitted": scope_records.filter(SACRecord.status.in_(SUBMITTED_SAC_STATUSES)).count(),
         "pending": scope_records.filter(SACRecord.status.in_(TEACHER_STATUS_FILTERS["pending"])).count(),
         "approved": scope_records.filter(SACRecord.status.in_(TEACHER_STATUS_FILTERS["approved"])).count(),
         "rejected": scope_records.filter(SACRecord.status.in_(TEACHER_STATUS_FILTERS["rejected"])).count(),
@@ -3998,7 +4246,7 @@ def teacher_dashboard():
         search=search,
         stats=stats,
         sees_all=sees_all,
-        status_options=TEACHER_DASHBOARD_STATUSES,
+        status_options=available_statuses,
         selected_status=status,
         semester_options=semester_options,
         selected_semester=selected_semester,
@@ -4006,7 +4254,7 @@ def teacher_dashboard():
         selected_year=selected_year,
         selected_faculty=selected_faculty,
         selected_class=selected_class,
-        filter_args={key: value for key, value in filter_args.items() if value and value != "all"},
+        filter_args={key: value for key, value in filter_args.items() if value and value != default_status},
     )
 
 
@@ -4666,6 +4914,11 @@ def admin_students():
     query = query.filter(Student.is_deleted.is_(False))
     assigned_year = (getattr(user, "assigned_academic_year", None) or "").strip()
     query = staff_assignment_filter(query, user)
+    if user.role == "teacher" and not staff_sees_all_classes(user):
+        query = query.filter(Student.sac_records.any(db.and_(
+            SACRecord.is_archived.is_(False),
+            SACRecord.status.in_(SUBMITTED_SAC_STATUSES),
+        )))
     if assigned_year:
         query = query.filter(Student.sac_records.any(SACRecord.academic_year == assigned_year))
     if search:
@@ -4836,6 +5089,11 @@ def admin_new_sac():
             course_name=selected_student.faculty or "",
             faculty=selected_student.faculty,
             class_name=selected_student.class_name,
+            specialisation=(
+                selected_student.specialisation
+                if selected_student.faculty == BSC_FACULTY
+                else None
+            ),
             student_photo=student_photo_filename(selected_student),
         )
         db.session.add(record)
@@ -5090,16 +5348,22 @@ def require_syllabus_admin():
     return user, None
 
 
-def syllabus_coverage(pattern):
+def syllabus_coverage(pattern, bsc_specialisation=None):
     counts = {}
-    for faculty, class_name, semester, verified, total in db.session.query(
+    for faculty, class_name, semester, spec, verified, total in db.session.query(
         SyllabusSubject.faculty, SyllabusSubject.class_name, SyllabusSubject.semester,
+        SyllabusSubject.specialisation,
         db.func.sum(db.case((SyllabusSubject.is_verified.is_(True), 1), else_=0)),
         db.func.count(SyllabusSubject.id),
     ).filter(SyllabusSubject.pattern_id == pattern.id).group_by(
-        SyllabusSubject.faculty, SyllabusSubject.class_name, SyllabusSubject.semester
+        SyllabusSubject.faculty, SyllabusSubject.class_name, SyllabusSubject.semester,
+        SyllabusSubject.specialisation,
     ):
-        counts[(faculty, class_name, semester)] = (int(verified or 0), int(total or 0))
+        if faculty == BSC_FACULTY and bsc_specialisation and spec != bsc_specialisation:
+            continue
+        key = (faculty, class_name, semester)
+        prev_v, prev_t = counts.get(key, (0, 0))
+        counts[key] = (prev_v + int(verified or 0), prev_t + int(total or 0))
     rows = []
     for faculty, class_names in FACULTY_CLASSES.items():
         for class_name in class_names:
@@ -5122,21 +5386,36 @@ def guess_category(course_code):
 
 def upsert_syllabus_subject(pattern, values, sort_order):
     """Insert or update a subject; any change requires re-verification."""
-    query = SyllabusSubject.query.filter_by(
+    specialisation = (
+        canonical_bsc_specialisation(values.get("specialisation")) or (values.get("specialisation") or "").strip() or None
+        if values["faculty"] == BSC_FACULTY
+        else None
+    )
+    identity_key = values.get("identity_key") or syllabus_identity(values)
+    base_query = SyllabusSubject.query.filter_by(
         pattern_id=pattern.id, faculty=values["faculty"],
         class_name=values["class_name"], semester=values["semester"],
+        specialisation=specialisation,
     )
-    if values.get("option_label"):
-        query = query.filter(SyllabusSubject.option_label == values["option_label"])
-    existing = (
-        query.filter(db.func.lower(SyllabusSubject.course_code) == values["course_code"].lower()).first()
-        if values["course_code"] else
-        query.filter(db.func.lower(SyllabusSubject.name) == values["name"].lower()).first()
-    )
+    existing = base_query.filter(SyllabusSubject.identity_key == identity_key).first()
+    if not existing:
+        # Backward-compatible lookup for legacy rows with empty identity_key.
+        query = base_query
+        if values.get("option_label"):
+            query = query.filter(SyllabusSubject.option_label == values["option_label"])
+        if values.get("elective_group"):
+            query = query.filter(SyllabusSubject.elective_group == values["elective_group"])
+        existing = (
+            query.filter(db.func.lower(SyllabusSubject.course_code) == values["course_code"].lower()).first()
+            if values["course_code"] else
+            query.filter(db.func.lower(SyllabusSubject.name) == values["name"].lower()).first()
+        )
     subject = existing or SyllabusSubject(pattern_id=pattern.id, sort_order=sort_order)
     for field in ("faculty", "class_name", "semester", "category", "name", "course_code",
                   "credits", "subject_type", "elective_group", "option_label"):
         setattr(subject, field, values[field])
+    subject.specialisation = specialisation
+    subject.identity_key = identity_key
     subject.is_verified = False
     subject.verified_at = None
     subject.verified_by_id = None
@@ -5145,14 +5424,21 @@ def upsert_syllabus_subject(pattern, values, sort_order):
     return existing is None
 
 
-def upsert_group_rule(pattern, faculty, class_name, semester, group_key, choose_count, title=""):
+def upsert_group_rule(pattern, faculty, class_name, semester, group_key, choose_count, title="", specialisation=None):
+    scope_spec = (
+        canonical_bsc_specialisation(specialisation) or (specialisation or "").strip() or None
+        if faculty == BSC_FACULTY
+        else None
+    )
     rule = ElectiveGroupRule.query.filter_by(
         pattern_id=pattern.id, faculty=faculty, class_name=class_name,
-        semester=semester, group_key=group_key,
+        semester=semester, specialisation=scope_spec, group_key=group_key,
     ).first()
     if not rule:
-        rule = ElectiveGroupRule(pattern_id=pattern.id, faculty=faculty, class_name=class_name,
-                                 semester=semester, group_key=group_key)
+        rule = ElectiveGroupRule(
+            pattern_id=pattern.id, faculty=faculty, class_name=class_name,
+            semester=semester, specialisation=scope_spec, group_key=group_key,
+        )
         db.session.add(rule)
     rule.choose_count = max(1, choose_count)
     if title:
@@ -5160,7 +5446,7 @@ def upsert_group_rule(pattern, faculty, class_name, semester, group_key, choose_
     return rule
 
 
-def parse_subject_values(raw):
+def parse_subject_values(raw, default_specialisation=None):
     """Validate one subject row (from a form or an import). Returns (values, error)."""
     faculty = normalize_faculty(raw.get("faculty"))
     if not faculty:
@@ -5171,6 +5457,14 @@ def parse_subject_values(raw):
     semester = normalize_semester(raw.get("semester"))
     if not semester:
         return None, f"Unknown semester '{raw.get('semester', '')}'."
+    specialisation = None
+    if faculty == BSC_FACULTY:
+        raw_spec = str(raw.get("specialisation") or default_specialisation or "").strip()
+        if not raw_spec:
+            return None, "B.Sc. subject rows require a specialisation (e.g. Botany, Chemistry, Physics)."
+        specialisation = canonical_bsc_specialisation(raw_spec, enabled_only=False)
+        if not specialisation:
+            return None, f"Unknown B.Sc. specialisation '{raw_spec}'."
     name = re.sub(r"\s+", " ", str(raw.get("name") or "")).strip()[:200]
     if not name:
         return None, "Subject name is required."
@@ -5186,12 +5480,15 @@ def parse_subject_values(raw):
         elective_group = "Optional subjects"
     category = str(raw.get("category") or "").strip()[:60] or guess_category(course_code)
     option_label = str(raw.get("option_label") or "").strip()[:100] or None
-    return {
+    values = {
         "faculty": faculty, "class_name": class_name, "semester": semester,
+        "specialisation": specialisation,
         "category": category, "name": name, "course_code": course_code, "credits": credits,
         "subject_type": subject_type, "elective_group": elective_group if subject_type == "Optional" else None,
         "option_label": option_label if subject_type == "Optional" else None,
-    }, None
+    }
+    values["identity_key"] = syllabus_identity(values)
+    return values, None
 
 
 def read_import_rows(upload):
@@ -5199,6 +5496,7 @@ def read_import_rows(upload):
     filename = (upload.filename or "").lower()
     keys = {
         "faculty": "faculty", "class": "class_name", "semester": "semester", "category": "category",
+        "specialisation": "specialisation", "specialization": "specialisation",
         "subject name": "name", "course code": "course_code", "credits": "credits",
         "type": "subject_type", "elective group": "elective_group", "choose count": "choose_count",
         "option": "option_label",
@@ -5263,7 +5561,66 @@ def admin_syllabus():
         total = SyllabusSubject.query.filter_by(pattern_id=pattern.id).count()
         verified = SyllabusSubject.query.filter_by(pattern_id=pattern.id, is_verified=True).count()
         summary[pattern.id] = {"total": total, "verified": verified}
-    return render_template("admin_syllabus.html", patterns=patterns, summary=summary)
+    bsc_rows = BScSpecialisation.query.order_by(BScSpecialisation.name).all()
+    bsc_stats = {}
+    for row in bsc_rows:
+        bsc_stats[row.name] = {
+            "subjects": SyllabusSubject.query.filter_by(faculty=BSC_FACULTY, specialisation=row.name).count(),
+            "published_scopes": SyllabusPublication.query.filter_by(
+                faculty=BSC_FACULTY, specialisation=row.name, is_published=True
+            ).count(),
+            "students": Student.query.filter_by(
+                faculty=BSC_FACULTY, specialisation=row.name, is_deleted=False
+            ).count(),
+        }
+    return render_template(
+        "admin_syllabus.html",
+        patterns=patterns,
+        summary=summary,
+        bsc_specialisations=bsc_rows,
+        bsc_stats=bsc_stats,
+    )
+
+
+@app.route("/admin/syllabus/bsc-specialisations", methods=["POST"])
+def admin_bsc_specialisations():
+    user, response = require_syllabus_admin()
+    if response:
+        return response
+    action = request.form.get("action", "toggle").strip()
+    now = datetime.now(timezone.utc)
+    if action == "toggle":
+        spec = db.session.get(BScSpecialisation, request.form.get("specialisation_id", type=int)) or abort(404)
+        spec.is_enabled = not spec.is_enabled
+        spec.updated_at = now
+        audit(
+            user,
+            "enable" if spec.is_enabled else "disable",
+            "bsc_specialisation",
+            spec.id,
+            f"{'Enabled' if spec.is_enabled else 'Disabled'} B.Sc. specialisation {spec.name}",
+        )
+        db.session.commit()
+        flash(
+            f"B.Sc. specialisation '{spec.name}' is now {'enabled' if spec.is_enabled else 'disabled'}.",
+            "success",
+        )
+    elif action == "add":
+        name = re.sub(r"\s+", " ", request.form.get("name", "")).strip()[:80]
+        if not name:
+            flash("Enter a specialisation name.", "error")
+        elif BScSpecialisation.query.filter(db.func.lower(BScSpecialisation.name) == name.lower()).first():
+            flash(f"B.Sc. specialisation '{name}' already exists.", "error")
+        else:
+            spec = BScSpecialisation(name=name, is_enabled=False, updated_at=now)
+            db.session.add(spec)
+            db.session.flush()
+            audit(user, "add", "bsc_specialisation", spec.id, f"Added B.Sc. specialisation {name}")
+            db.session.commit()
+            flash(f"Added B.Sc. specialisation '{name}' as disabled. Enable it when approved by the college.", "success")
+    else:
+        abort(400)
+    return redirect(url_for("admin_syllabus"))
 
 
 @app.route("/admin/syllabus/template.xlsx")
@@ -5292,6 +5649,7 @@ def syllabus_template():
         "Elective Group: same name for subjects the student chooses between, e.g. 'BCS Optional'.",
         "Choose Count: how many options the student must pick from that group (BCS Minor Maths/Electronics = 1).",
         "Option: give papers that are chosen together the same option name, e.g. 'Mathematics' for the minor theory and practical papers.",
+        "Optional column 'Specialisation' is required for B.Sc. rows (e.g. Botany, Chemistry, Physics, Zoology, Mathematics, Statistics, Microbiology).",
         "Imported subjects stay unverified until an administrator verifies and publishes them.",
     ):
         guide.append([line])
@@ -5315,18 +5673,38 @@ def admin_syllabus_pattern(pattern_id):
     semester = normalize_semester(request.args.get("semester"))
     if semester not in class_semesters(class_name):
         semester = class_semesters(class_name)[0]
+    bsc_rows = BScSpecialisation.query.order_by(BScSpecialisation.name).all()
+    specialisation = None
+    publication = None
+    if faculty == BSC_FACULTY:
+        specialisation = canonical_bsc_specialisation(request.args.get("specialisation"), enabled_only=False)
+        if not specialisation and bsc_rows:
+            specialisation = bsc_rows[0].name
+        if specialisation:
+            publication = SyllabusPublication.query.filter_by(
+                pattern_id=pattern.id, faculty=faculty, specialisation=specialisation,
+                class_name=class_name, semester=semester,
+            ).first()
+    scope = {"specialisation": specialisation} if faculty == BSC_FACULTY else {"specialisation": None}
     subjects = SyllabusSubject.query.filter_by(
-        pattern_id=pattern.id, faculty=faculty, class_name=class_name, semester=semester,
+        pattern_id=pattern.id, faculty=faculty, class_name=class_name, semester=semester, **scope,
     ).order_by(SyllabusSubject.sort_order, SyllabusSubject.id).all()
     rules = ElectiveGroupRule.query.filter_by(
-        pattern_id=pattern.id, faculty=faculty, class_name=class_name, semester=semester,
+        pattern_id=pattern.id, faculty=faculty, class_name=class_name, semester=semester, **scope,
     ).all()
     groups_in_use = sorted({s.elective_group for s in subjects if s.subject_type == "Optional" and s.elective_group})
+    import_logs = SyllabusImportLog.query.filter_by(
+        pattern_id=pattern.id
+    ).order_by(SyllabusImportLog.imported_at.desc(), SyllabusImportLog.id.desc()).limit(20).all()
     return render_template(
         "admin_syllabus_pattern.html",
         pattern=pattern,
-        coverage=syllabus_coverage(pattern),
+        coverage=syllabus_coverage(pattern, bsc_specialisation=specialisation if faculty == BSC_FACULTY else None),
         faculty=faculty, class_name=class_name, semester=semester,
+        specialisation=specialisation,
+        bsc_specialisations=bsc_rows,
+        publication=publication,
+        import_logs=import_logs,
         semester_options=class_semesters(class_name),
         subjects=subjects, rules={rule.group_key: rule for rule in rules},
         groups_in_use=groups_in_use,
@@ -5336,13 +5714,18 @@ def admin_syllabus_pattern(pattern_id):
     )
 
 
-def back_to_pattern(pattern, faculty=None, class_name=None, semester=None):
-    return redirect(url_for(
-        "admin_syllabus_pattern", pattern_id=pattern.id,
-        faculty=faculty or request.form.get("faculty"),
-        class_name=class_name or request.form.get("class_name"),
-        semester=semester or request.form.get("semester"),
-    ))
+def back_to_pattern(pattern, faculty=None, class_name=None, semester=None, specialisation=None):
+    target_faculty = faculty or request.form.get("faculty")
+    params = {
+        "pattern_id": pattern.id,
+        "faculty": target_faculty,
+        "class_name": class_name or request.form.get("class_name"),
+        "semester": semester or request.form.get("semester"),
+    }
+    target_spec = specialisation if specialisation is not None else request.form.get("specialisation")
+    if normalize_faculty(target_faculty) == BSC_FACULTY and target_spec:
+        params["specialisation"] = target_spec
+    return redirect(url_for("admin_syllabus_pattern", **params))
 
 
 @app.route("/admin/syllabus/<int:pattern_id>/subjects", methods=["POST"])
@@ -5364,7 +5747,8 @@ def admin_syllabus_subject(pattern_id):
         return back_to_pattern(pattern)
     values, error = parse_subject_values({
         "faculty": request.form.get("faculty"), "class_name": request.form.get("class_name"),
-        "semester": request.form.get("semester"), "category": request.form.get("category"),
+        "semester": request.form.get("semester"), "specialisation": request.form.get("specialisation"),
+        "category": request.form.get("category"),
         "name": request.form.get("name"), "course_code": request.form.get("course_code"),
         "credits": request.form.get("credits"), "subject_type": request.form.get("subject_type"),
         "elective_group": request.form.get("elective_group"),
@@ -5377,7 +5761,19 @@ def admin_syllabus_subject(pattern_id):
         subject = db.session.get(SyllabusSubject, request.form.get("subject_id", type=int))
         if not subject or subject.pattern_id != pattern.id:
             abort(404)
-        before = {field: getattr(subject, field) for field in ("name", "course_code", "credits", "category", "subject_type")}
+        conflict = SyllabusSubject.query.filter(
+            SyllabusSubject.id != subject.id,
+            SyllabusSubject.pattern_id == pattern.id,
+            SyllabusSubject.faculty == values["faculty"],
+            SyllabusSubject.class_name == values["class_name"],
+            SyllabusSubject.semester == values["semester"],
+            SyllabusSubject.specialisation == values["specialisation"],
+            SyllabusSubject.identity_key == values["identity_key"],
+        ).first()
+        if conflict:
+            flash("Another subject with the same code/group/option already exists in this semester.", "error")
+            return back_to_pattern(pattern, values["faculty"], values["class_name"], values["semester"], values["specialisation"])
+        before = {field: getattr(subject, field) for field in ("name", "course_code", "credits", "category", "subject_type", "specialisation")}
         for field, value in values.items():
             setattr(subject, field, value)
         subject.is_verified = False
@@ -5399,9 +5795,9 @@ def admin_syllabus_subject(pattern_id):
         choose = request.form.get("choose_count", type=int)
         if choose:
             upsert_group_rule(pattern, values["faculty"], values["class_name"], values["semester"],
-                              values["elective_group"], choose)
+                              values["elective_group"], choose, specialisation=values["specialisation"])
     db.session.commit()
-    return back_to_pattern(pattern, values["faculty"], values["class_name"], values["semester"])
+    return back_to_pattern(pattern, values["faculty"], values["class_name"], values["semester"], values["specialisation"])
 
 
 @app.route("/admin/syllabus/<int:pattern_id>/groups", methods=["POST"])
@@ -5413,16 +5809,20 @@ def admin_syllabus_group(pattern_id):
     faculty = normalize_faculty(request.form.get("faculty"))
     class_name = normalize_class(faculty, request.form.get("class_name"))
     semester = normalize_semester(request.form.get("semester"))
+    specialisation = canonical_bsc_specialisation(request.form.get("specialisation")) if faculty == BSC_FACULTY else None
     group_key = request.form.get("group_key", "").strip()[:60]
     choose = request.form.get("choose_count", type=int) or 1
     if not (faculty and class_name and semester and group_key) or choose < 1 or choose > 10:
         flash("Choose a valid elective group and number of subjects.", "error")
         return back_to_pattern(pattern)
+    if faculty == BSC_FACULTY and not specialisation:
+        flash("Choose a valid B.Sc. specialisation.", "error")
+        return back_to_pattern(pattern, faculty, class_name, semester)
     upsert_group_rule(pattern, faculty, class_name, semester, group_key, choose,
-                      request.form.get("title", "").strip()[:150])
+                      request.form.get("title", "").strip()[:150], specialisation=specialisation)
     db.session.commit()
     flash(f"Rule saved: students choose exactly {choose} from {group_key}.", "success")
-    return back_to_pattern(pattern, faculty, class_name, semester)
+    return back_to_pattern(pattern, faculty, class_name, semester, specialisation)
 
 
 @app.route("/admin/syllabus/<int:pattern_id>/verify", methods=["POST"])
@@ -5434,40 +5834,103 @@ def admin_syllabus_verify(pattern_id):
     faculty = normalize_faculty(request.form.get("faculty"))
     class_name = normalize_class(faculty, request.form.get("class_name"))
     semester = normalize_semester(request.form.get("semester"))
+    specialisation = canonical_bsc_specialisation(request.form.get("specialisation")) if faculty == BSC_FACULTY else None
+    if faculty == BSC_FACULTY and not specialisation:
+        flash("Choose a valid B.Sc. specialisation.", "error")
+        return back_to_pattern(pattern, faculty, class_name, semester)
+    scope = {"specialisation": specialisation} if faculty == BSC_FACULTY else {"specialisation": None}
     subjects = SyllabusSubject.query.filter_by(
-        pattern_id=pattern.id, faculty=faculty, class_name=class_name, semester=semester,
+        pattern_id=pattern.id, faculty=faculty, class_name=class_name, semester=semester, **scope,
     ).all()
     if not subjects:
         flash("There are no subjects to verify for this semester.", "error")
-        return back_to_pattern(pattern)
+        return back_to_pattern(pattern, faculty, class_name, semester, specialisation)
     verify = request.form.get("action") != "unverify"
     if verify:
         optional_groups = {s.elective_group for s in subjects if s.subject_type == "Optional"}
         for group_key in optional_groups:
             rule = ElectiveGroupRule.query.filter_by(
                 pattern_id=pattern.id, faculty=faculty, class_name=class_name,
-                semester=semester, group_key=group_key,
+                semester=semester, group_key=group_key, **scope,
             ).first()
             group_size = len({
                 (s.option_label or f"id{s.id}") for s in subjects if s.elective_group == group_key
             })
             if rule and rule.choose_count > group_size:
                 flash(f"Group '{group_key}' asks for {rule.choose_count} choices but has only {group_size} subjects.", "error")
-                return back_to_pattern(pattern)
+                return back_to_pattern(pattern, faculty, class_name, semester, specialisation)
     now = datetime.now(timezone.utc)
     for subject in subjects:
         subject.is_verified = verify
         subject.verified_at = now if verify else None
         subject.verified_by_id = user.id if verify else None
+    if not verify and faculty == BSC_FACULTY and specialisation:
+        pub = SyllabusPublication.query.filter_by(
+            pattern_id=pattern.id, faculty=faculty, specialisation=specialisation,
+            class_name=class_name, semester=semester,
+        ).first()
+        if pub:
+            pub.is_published = False
+    label = f"{class_name} ({specialisation}) {semester}" if specialisation else f"{class_name} {semester}"
     audit(user, "verify" if verify else "unverify", "syllabus_pattern", pattern.id,
-          f"{'Verified' if verify else 'Unverified'} {len(subjects)} subject(s) of {pattern.name}: {class_name} {semester}")
+          f"{'Verified' if verify else 'Unverified'} {len(subjects)} subject(s) of {pattern.name}: {label}")
     db.session.commit()
     flash(
-        f"{class_name} {semester}: {len(subjects)} subject(s) verified against the official syllabus."
-        if verify else f"{class_name} {semester} moved back to Pending Syllabus Verification.",
+        f"{label}: {len(subjects)} subject(s) verified against the official syllabus."
+        if verify else f"{label} moved back to Pending Syllabus Verification.",
         "success",
     )
-    return back_to_pattern(pattern, faculty, class_name, semester)
+    return back_to_pattern(pattern, faculty, class_name, semester, specialisation)
+
+
+@app.route("/admin/syllabus/<int:pattern_id>/publication", methods=["POST"])
+def admin_syllabus_publication(pattern_id):
+    user, response = require_syllabus_admin()
+    if response:
+        return response
+    pattern = db.session.get(SyllabusPattern, pattern_id) or abort(404)
+    faculty = normalize_faculty(request.form.get("faculty"))
+    class_name = normalize_class(faculty, request.form.get("class_name"))
+    semester = normalize_semester(request.form.get("semester"))
+    specialisation = canonical_bsc_specialisation(request.form.get("specialisation"), enabled_only=False)
+    if faculty != BSC_FACULTY or not (class_name and semester and specialisation):
+        flash("Select a valid B.Sc. specialisation, class, and semester.", "error")
+        return back_to_pattern(pattern, faculty, class_name, semester, specialisation)
+    publish = request.form.get("action") != "unpublish"
+    if publish:
+        verified_count = SyllabusSubject.query.filter_by(
+            pattern_id=pattern.id, faculty=faculty, specialisation=specialisation,
+            class_name=class_name, semester=semester, is_verified=True,
+        ).count()
+        if not verified_count:
+            flash(
+                f"Verify {class_name} ({specialisation}) {semester} subjects before publishing.",
+                "error",
+            )
+            return back_to_pattern(pattern, faculty, class_name, semester, specialisation)
+    pub = SyllabusPublication.query.filter_by(
+        pattern_id=pattern.id, faculty=faculty, specialisation=specialisation,
+        class_name=class_name, semester=semester,
+    ).first()
+    if not pub:
+        pub = SyllabusPublication(
+            pattern_id=pattern.id, faculty=faculty, specialisation=specialisation,
+            class_name=class_name, semester=semester, is_published=False,
+        )
+        db.session.add(pub)
+    pub.is_published = publish
+    pub.published_at = datetime.now(timezone.utc) if publish else None
+    audit(
+        user, "publish" if publish else "unpublish", "syllabus_publication", pattern.id,
+        f"{'Published' if publish else 'Unpublished'} {pattern.name}: {class_name} ({specialisation}) {semester}",
+    )
+    db.session.commit()
+    flash(
+        f"{class_name} ({specialisation}) {semester} published."
+        if publish else f"{class_name} ({specialisation}) {semester} unpublished.",
+        "success",
+    )
+    return back_to_pattern(pattern, faculty, class_name, semester, specialisation)
 
 
 @app.route("/admin/syllabus/<int:pattern_id>/status", methods=["POST"])
@@ -5539,20 +6002,34 @@ def admin_syllabus_import(pattern_id):
         return back_to_pattern(pattern)
     added = updated = 0
     problems = []
+    default_faculty = normalize_faculty(request.form.get("faculty"))
+    default_spec = canonical_bsc_specialisation(request.form.get("specialisation")) if default_faculty == BSC_FACULTY else None
     start = SyllabusSubject.query.filter_by(pattern_id=pattern.id).count()
     for line, raw in rows:
-        values, error = parse_subject_values(raw)
+        values, error = parse_subject_values(raw, default_specialisation=default_spec)
         if error:
             problems.append(f"Row {line}: {error}")
             continue
-        if upsert_syllabus_subject(pattern, values, start + added + 1):
+        if upsert_syllabus_subject(pattern, values, start + added + updated + 1):
             added += 1
         else:
             updated += 1
         choose = str(raw.get("choose_count") or "").strip()
         if values["subject_type"] == "Optional" and re.fullmatch(r"\d+(\.0)?", choose):
             upsert_group_rule(pattern, values["faculty"], values["class_name"], values["semester"],
-                              values["elective_group"], int(float(choose)))
+                              values["elective_group"], int(float(choose)),
+                              specialisation=values["specialisation"])
+    db.session.add(SyllabusImportLog(
+        pattern_id=pattern.id,
+        filename=(upload.filename or "import")[:255],
+        faculty=default_faculty,
+        specialisation=default_spec,
+        added=added,
+        updated=updated,
+        skipped=len(problems),
+        details="\n".join(problems[:25]),
+        imported_at=datetime.now(timezone.utc),
+    ))
     audit(user, "import", "syllabus_pattern", pattern.id,
           f"Imported {upload.filename} into {pattern.name}: {added} added, {updated} updated, {len(problems)} skipped")
     db.session.commit()
@@ -5561,7 +6038,7 @@ def admin_syllabus_import(pattern_id):
         flash(problem, "warning")
     if len(problems) > 8:
         flash(f"{len(problems) - 8} more rows were skipped.", "warning")
-    return redirect(url_for("admin_syllabus_pattern", pattern_id=pattern.id))
+    return back_to_pattern(pattern, default_faculty, request.form.get("class_name"), request.form.get("semester"), default_spec)
 
 
 PDF_SUBJECT_LINE = re.compile(
@@ -5598,38 +6075,60 @@ def admin_syllabus_import_pdf(pattern_id):
     faculty = normalize_faculty(request.form.get("faculty"))
     class_name = normalize_class(faculty, request.form.get("class_name"))
     semester = normalize_semester(request.form.get("semester"))
+    specialisation = canonical_bsc_specialisation(request.form.get("specialisation")) if faculty == BSC_FACULTY else None
     if not upload or not upload.filename.lower().endswith(".pdf") or not (faculty and class_name and semester):
         flash("Choose the official syllabus PDF and the faculty, class and semester it belongs to.", "error")
         return back_to_pattern(pattern)
+    if faculty == BSC_FACULTY and not specialisation:
+        flash("Choose a B.Sc. specialisation before importing a B.Sc. syllabus PDF.", "error")
+        return back_to_pattern(pattern, faculty, class_name, semester)
     try:
         candidates = extract_pdf_subjects(upload.stream)
     except Exception:  # pypdf raises many error types for damaged files
         app.logger.exception("Syllabus PDF could not be read.")
         flash("This PDF could not be read. Import the subjects with the Excel template instead.", "error")
-        return back_to_pattern(pattern, faculty, class_name, semester)
+        return back_to_pattern(pattern, faculty, class_name, semester, specialisation)
     if not candidates:
         flash("No subject rows with course codes and credits were found in this PDF. Use the Excel template.", "warning")
-        return back_to_pattern(pattern, faculty, class_name, semester)
+        return back_to_pattern(pattern, faculty, class_name, semester, specialisation)
     stored_dir = os.path.join(SAC_UPLOAD_DIR, "syllabus")
     os.makedirs(stored_dir, exist_ok=True)
     stored_name = f"{uuid.uuid4().hex}.pdf"
     upload.stream.seek(0)
     upload.save(os.path.join(stored_dir, stored_name))
     start = SyllabusSubject.query.filter_by(pattern_id=pattern.id).count()
+    added = updated = 0
     for index, candidate in enumerate(candidates, start=1):
-        upsert_syllabus_subject(pattern, {
+        row_values = {
             "faculty": faculty, "class_name": class_name, "semester": semester,
+            "specialisation": specialisation,
             "category": guess_category(candidate["course_code"]), "name": candidate["name"],
             "course_code": candidate["course_code"], "credits": candidate["credits"],
             "subject_type": "Compulsory", "elective_group": None, "option_label": None,
-        }, start + index)
+        }
+        row_values["identity_key"] = syllabus_identity(row_values)
+        if upsert_syllabus_subject(pattern, row_values, start + index):
+            added += 1
+        else:
+            updated += 1
+    db.session.add(SyllabusImportLog(
+        pattern_id=pattern.id,
+        filename=(upload.filename or stored_name)[:255],
+        faculty=faculty,
+        specialisation=specialisation,
+        added=added,
+        updated=updated,
+        skipped=0,
+        details=f"PDF import stored as {stored_name}",
+        imported_at=datetime.now(timezone.utc),
+    ))
     note = f"{datetime.now().strftime('%d-%m-%Y')}: {class_name} {semester} read from '{secure_filename(upload.filename)}' (stored as {stored_name})."
     pattern.source_note = ((pattern.source_note or "") + "\n" + note).strip()[:4000]
     audit(user, "import", "syllabus_pattern", pattern.id,
           f"Read {len(candidates)} draft subject(s) from PDF for {pattern.name}: {class_name} {semester}")
     db.session.commit()
     flash(f"{len(candidates)} subject row(s) read from the PDF as drafts. Check every name, code and credit against the PDF, mark optional subjects, then verify.", "success")
-    return back_to_pattern(pattern, faculty, class_name, semester)
+    return back_to_pattern(pattern, faculty, class_name, semester, specialisation)
 
 
 OFFICIAL_SYLLABUS_DIR = os.path.join(BASE_DIR, "database", "sppu_syllabus")
@@ -5639,10 +6138,39 @@ BUNDLED_SYLLABUS = (
         "effective_from": 2024,
         "file": "bsc_computer_science_nep2024.csv",
         "source": (
-            "SPPU official syllabus PDFs (collegecirculars.unipune.ac.in): "
-            "Syllabus2024/F.Y.B.Sc. (Computer Science) NEP_23042025.pdf (FYBCS Sem I-II structure); "
-            "Syllabus2025/S.Y.B.Sc. (Computer Science)_17062025.pdf (SYBCS Sem III-IV structure)."
+            "SPPU official syllabus PDFs: FYBCS Sem I-II, SYBCS Sem III-IV, "
+            "and TYBCS Sem V-VI (NEP CBCS 2026-27)."
         ),
+    },
+    {
+        "pattern": "NEP 2024 Pattern",
+        "effective_from": 2024,
+        "file": "bcom_nep2024.csv",
+        "source": "SPPU official B.Com. syllabus PDFs (FYBCom, SYBCom, TYBCom Sem I-VI).",
+    },
+    {
+        "pattern": "NEP 2024 Pattern",
+        "effective_from": 2024,
+        "file": "bca_nep2024.csv",
+        "source": "SPPU official BBA (CA) / BCA syllabus PDFs (FY, SY, TY Sem I-V).",
+    },
+    {
+        "pattern": "NEP 2024 Pattern",
+        "effective_from": 2024,
+        "file": "bsc_specialisations_nep2024.csv",
+        "source": "SPPU official B.Sc. syllabus PDFs (Botany, Chemistry, Mathematics, Microbiology, Physics, Statistics, Zoology).",
+    },
+    {
+        "pattern": "NEP 2024 Pattern",
+        "effective_from": 2024,
+        "file": "home_science_nep2024.csv",
+        "source": "SPPU official Home Science syllabus PDFs (FY, SY, TY).",
+    },
+    {
+        "pattern": "NEP 2024 Pattern",
+        "effective_from": 2024,
+        "file": "ba_nep2024.csv",
+        "source": "SPPU official B.A. syllabus PDFs (Economics, English, Geography, Hindi, History, Marathi, Political Science, Psychology).",
     },
 )
 
@@ -5693,14 +6221,112 @@ def import_syllabus_file(path, pattern_name, effective_from, source="", verify=F
 
 
 def load_bundled_syllabus(verify=False, publish=False):
-    """Load the bundled official syllabus files once (skipped when the pattern already exists)."""
+    """Load bundled official syllabus files, adding any missing subjects safely."""
+    now = datetime.now(timezone.utc)
     for item in BUNDLED_SYLLABUS:
-        if SyllabusPattern.query.filter_by(name=item["pattern"]).first():
-            continue
         path = os.path.join(OFFICIAL_SYLLABUS_DIR, item["file"])
-        if os.path.isfile(path):
-            import_syllabus_file(path, item["pattern"], item["effective_from"], item["source"],
-                                 verify=verify, publish=publish)
+        if not os.path.isfile(path):
+            continue
+        pattern = SyllabusPattern.query.filter_by(name=item["pattern"]).first()
+        if not pattern:
+            import_syllabus_file(
+                path, item["pattern"], item["effective_from"], item["source"],
+                verify=verify, publish=publish,
+            )
+            continue
+
+        # Pattern already exists: add only missing bundled subjects without overwriting edits.
+        if item["source"] and item["source"] not in (pattern.source_note or ""):
+            pattern.source_note = ((pattern.source_note or "") + "\n" + item["source"]).strip()
+        with open(path, "rb") as handle:
+            upload = FileStorage(stream=BytesIO(handle.read()), filename=os.path.basename(path))
+        existing_keys = {
+            (
+                row.faculty, row.class_name, row.semester,
+                row.specialisation or "", row.identity_key or syllabus_identity({
+                    "course_code": row.course_code, "name": row.name,
+                    "elective_group": row.elective_group, "option_label": row.option_label,
+                }),
+            )
+            for row in SyllabusSubject.query.filter_by(pattern_id=pattern.id).all()
+        }
+        start = len(existing_keys)
+        added = 0
+        for _, raw in read_import_rows(upload):
+            values, error = parse_subject_values(raw)
+            if error:
+                continue
+            key = (
+                values["faculty"], values["class_name"], values["semester"],
+                values["specialisation"] or "", values["identity_key"],
+            )
+            if key not in existing_keys:
+                subject = SyllabusSubject(
+                    pattern_id=pattern.id,
+                    faculty=values["faculty"],
+                    class_name=values["class_name"],
+                    semester=values["semester"],
+                    specialisation=values["specialisation"],
+                    category=values["category"],
+                    name=values["name"],
+                    course_code=values["course_code"],
+                    credits=values["credits"],
+                    subject_type=values["subject_type"],
+                    elective_group=values["elective_group"],
+                    option_label=values["option_label"],
+                    identity_key=values["identity_key"],
+                    is_verified=bool(verify),
+                    verified_at=now if verify else None,
+                    sort_order=start + added + 1,
+                )
+                db.session.add(subject)
+                existing_keys.add(key)
+                added += 1
+            choose = str(raw.get("choose_count") or "").strip()
+            if values["subject_type"] == "Optional" and re.fullmatch(r"\d+(\.0)?", choose):
+                upsert_group_rule(
+                    pattern, values["faculty"], values["class_name"], values["semester"],
+                    values["elective_group"], int(float(choose)),
+                    specialisation=values["specialisation"],
+                )
+        if verify:
+            for subject in SyllabusSubject.query.filter_by(pattern_id=pattern.id, is_verified=False):
+                subject.is_verified = True
+                subject.verified_at = now
+        if publish and pattern.status != "Published":
+            pattern.status = "Published"
+            pattern.published_at = now
+        if publish:
+            bsc_scopes = (
+                db.session.query(
+                    SyllabusSubject.specialisation,
+                    SyllabusSubject.class_name,
+                    SyllabusSubject.semester,
+                )
+                .filter_by(pattern_id=pattern.id, faculty=BSC_FACULTY, is_verified=True)
+                .distinct()
+                .all()
+            )
+            for spec, cls_name, sem in bsc_scopes:
+                if not spec:
+                    continue
+                spec_row = BScSpecialisation.query.filter_by(name=spec).first()
+                if spec_row and not spec_row.is_enabled:
+                    spec_row.is_enabled = True
+                pub = SyllabusPublication.query.filter_by(
+                    pattern_id=pattern.id, faculty=BSC_FACULTY,
+                    specialisation=spec, class_name=cls_name, semester=sem,
+                ).first()
+                if not pub:
+                    db.session.add(SyllabusPublication(
+                        pattern_id=pattern.id, faculty=BSC_FACULTY,
+                        specialisation=spec, class_name=cls_name, semester=sem,
+                        is_published=True, published_at=now,
+                    ))
+                elif not pub.is_published:
+                    pub.is_published = True
+                    pub.published_at = now
+        db.session.commit()
 
 
 @app.cli.command("import-syllabus")
@@ -5860,6 +6486,11 @@ def class_subjects():
     if not is_teacher(user):
         abort(403)
     faculty, class_name, semester = class_subject_scope(user)
+    specialisation = (
+        canonical_bsc_specialisation(request.values.get("specialisation"), enabled_only=False)
+        if faculty == BSC_FACULTY
+        else None
+    )
     if not faculty or not class_name or faculty not in FACULTIES or not semester:
         flash("Your account is not assigned to a class yet. Contact the administrator.", "error")
         return redirect(url_for("admin_dashboard" if user.role == "admin" else "teacher_dashboard"))
@@ -5893,7 +6524,10 @@ def class_subjects():
                 error = "This subject name or course code already exists for this semester."
             if not error:
                 error = official_subject_conflict(
-                    syllabus_offering(faculty, class_name, semester, current_academic_year()), values
+                    syllabus_offering(
+                        faculty, class_name, semester, current_academic_year(), specialisation
+                    ),
+                    values,
                 )
             if error:
                 flash(error, "error")
@@ -5936,7 +6570,9 @@ def class_subjects():
                   f"{'Activated' if subject.is_active else 'Deactivated'} {subject.subject_name} for {class_name} {semester}")
             message = "Subject is now active." if subject.is_active else "Subject is now inactive and hidden from students."
         elif action == "request_correction":
-            offering = syllabus_offering(faculty, class_name, semester, current_academic_year())
+            offering = syllabus_offering(
+                faculty, class_name, semester, current_academic_year(), specialisation
+            )
             official = db.session.get(SyllabusSubject, request.form.get("syllabus_subject_id", type=int))
             # Only an official subject of this exact class and semester may be reported.
             if not official or official.id not in {item.id for item in official_subjects(offering)}:
@@ -5988,7 +6624,9 @@ def class_subjects():
             ClassSubject.faculty, ClassSubject.class_name, ClassSubject.semester
         )
     }
-    offering = syllabus_offering(faculty, class_name, semester, current_academic_year())
+    offering = syllabus_offering(
+        faculty, class_name, semester, current_academic_year(), specialisation
+    )
     corrections = SubjectCorrectionRequest.query.filter_by(
         faculty=faculty, class_name=class_name, semester=semester,
     ).order_by(SubjectCorrectionRequest.created_at.desc()).limit(50).all()
@@ -6046,6 +6684,28 @@ def admin_teachers():
                   f"Created class teacher logins: {', '.join(sorted(created))}")
             db.session.commit()
             temporary = {"list": sorted(created.items())}
+        elif action == "create_standard_missing":
+            if not staff_sees_all_classes(user):
+                abort(403)
+            created, conflicts = provision_standard_class_teachers()
+            if created:
+                audit(user, "create", "staff_account", None,
+                      f"Created {len(created)} standard class teacher logins: {', '.join(sorted(created))}")
+                db.session.commit()
+                flash(
+                    f"Created {len(created)} standard class teacher login(s): {', '.join(sorted(created))}. "
+                    "Teachers must change their initial password on first login.",
+                    "success",
+                )
+            else:
+                flash("No missing standard class teacher logins were created.", "info")
+            if conflicts:
+                flash(
+                    f"Skipped {len(conflicts)} existing username(s) without overwriting: "
+                    f"{', '.join(name for name, _, _ in conflicts)}.",
+                    "warning",
+                )
+            return redirect(url_for("admin_teachers"))
         elif action == "create_teacher":
             if not staff_sees_all_classes(user):
                 abort(404)
@@ -6053,6 +6713,11 @@ def admin_teachers():
             password = request.form.get("new_password", "")
             class_choice = request.form.get("class_name", "").strip()
             faculty = next((name for name, classes in FACULTY_CLASSES.items() if class_choice in classes), None)
+            specialisation = request.form.get("specialisation", "").strip()
+            if faculty == BSC_FACULTY and specialisation:
+                specialisation = canonical_bsc_specialisation(specialisation, enabled_only=False)
+            else:
+                specialisation = None
             error = None
             if not STAFF_USERNAME_PATTERN.fullmatch(username):
                 error = "Username: 3-60 small letters or numbers (. _ - allowed), starting with a letter or number."
@@ -6064,13 +6729,17 @@ def admin_teachers():
                 error = "The two passwords do not match."
             elif class_choice != ALL_CLASSES and not faculty:
                 error = "Choose a class for the new teacher."
+            elif request.form.get("specialisation", "").strip() and faculty == BSC_FACULTY and not specialisation:
+                error = "Choose a valid B.Sc. specialisation."
             if error:
                 flash(error, "error")
                 return redirect(url_for("admin_teachers"))
             teacher = User(
                 username=username, role="teacher", password_hash=generate_password_hash(password),
                 assigned_faculty=ALL_CLASSES if class_choice == ALL_CLASSES else faculty,
-                assigned_class_name=class_choice, assigned_academic_year=None,
+                assigned_class_name=class_choice,
+                assigned_specialisation=specialisation if faculty == BSC_FACULTY else None,
+                assigned_academic_year=None,
                 is_active=True, must_change_password=False, created_at=datetime.now(timezone.utc),
             )
             db.session.add(teacher)
@@ -6195,16 +6864,22 @@ def admin_teachers():
         elif action == "assign" and account.role == "teacher":
             faculty = request.form.get("faculty", "").strip()
             class_name = request.form.get("class_name", "").strip()
+            raw_spec = request.form.get("specialisation", "").strip()
+            spec = canonical_bsc_specialisation(raw_spec, enabled_only=False) if (faculty == BSC_FACULTY and raw_spec) else None
             if faculty not in FACULTIES or class_name not in FACULTY_CLASSES[faculty]:
                 flash("Choose a valid faculty and class.", "error")
+            elif faculty == BSC_FACULTY and raw_spec and not spec:
+                flash("Choose a valid B.Sc. specialisation.", "error")
             else:
+                spec_label = f" ({spec})" if spec else ""
                 audit(user, "assign", "staff_account", account.id,
-                      f"Assigned {account.username} to {class_name} (was {account.assigned_class_name or 'none'})")
+                      f"Assigned {account.username} to {class_name}{spec_label} (was {account.assigned_class_name or 'none'})")
                 account.assigned_faculty = faculty
                 account.assigned_class_name = class_name
+                account.assigned_specialisation = spec
                 account.assigned_academic_year = None
                 db.session.commit()
-                flash(f"{account.username} is assigned to {class_name}.", "success")
+                flash(f"{account.username} is assigned to {class_name}{spec_label}.", "success")
             return redirect(url_for("admin_teachers"))
         else:
             abort(400)
@@ -6228,11 +6903,26 @@ def admin_teachers():
         db.session.query(Student.class_name, db.func.count(Student.id))
         .filter(Student.is_deleted.is_(False)).group_by(Student.class_name).all()
     )
+    submitted_counts = dict(
+        db.session.query(Student.class_name, db.func.count(db.distinct(Student.id)))
+        .join(SACRecord, SACRecord.student_id == Student.id)
+        .filter(
+            Student.is_deleted.is_(False),
+            SACRecord.is_archived.is_(False),
+            SACRecord.status.in_(SUBMITTED_SAC_STATUSES),
+        )
+        .group_by(Student.class_name).all()
+    )
     existing_usernames = {account.username for account in accounts}
+    existing_lower = {name.lower() for name in existing_usernames}
     renamed = renamed_class_logins()
     missing = [
         username for _, _, username in CLASS_TEACHER_ACCOUNTS
         if username not in existing_usernames and username not in renamed
+    ]
+    standard_missing = [
+        username for _, _, username in STANDARD_CLASS_TEACHER_ACCOUNTS
+        if username.lower() not in existing_lower and username not in renamed
     ]
     semester_mapping = [
         {
@@ -6247,9 +6937,13 @@ def admin_teachers():
         accounts=accounts,
         temporary=temporary,
         student_counts=student_counts,
+        submitted_counts=submitted_counts,
         missing=missing if staff_sees_all_classes(user) else [],
+        standard_missing=standard_missing if staff_sees_all_classes(user) else [],
+        bsc_specialisations=BScSpecialisation.query.order_by(BScSpecialisation.name).all(),
         semester_mapping=semester_mapping,
         class_usernames={class_name: username for _, class_name, username in CLASS_TEACHER_ACCOUNTS},
+        standard_class_usernames={class_name: username for _, class_name, username in STANDARD_CLASS_TEACHER_ACCOUNTS},
         can_reset_all=staff_sees_all_classes(user),
         all_classes=ALL_CLASSES,
     )
@@ -6280,6 +6974,35 @@ def parse_scheme_form(form):
     }, None
 
 
+def add_scholarship_scheme_record(values, now, sort_order):
+    """Insert through legacy required columns when an old SQLite table has them."""
+    if db.engine.dialect.name == "sqlite":
+        columns = {column["name"] for column in inspect(db.engine).get_columns("scholarship_scheme")}
+        if {"name", "categories", "source_url"} <= columns:
+            result = db.session.execute(text(
+                "INSERT INTO scholarship_scheme "
+                "(name, department, categories, academic_year, is_active, source_url, "
+                "description, scheme_name, eligible_categories, sort_order) VALUES "
+                "(:name, :department, :categories, :academic_year, 1, '', "
+                ":description, :scheme_name, :eligible_categories, :sort_order)"
+            ), {
+                **values,
+                "name": values["scheme_name"],
+                "categories": values["eligible_categories"],
+                "sort_order": sort_order,
+            })
+            scheme = db.session.get(ScholarshipScheme, result.lastrowid)
+            scheme.created_at = now
+            scheme.updated_at = now
+            return scheme
+    scheme = ScholarshipScheme(
+        **values, created_at=now, updated_at=now, is_active=True,
+        sort_order=sort_order,
+    )
+    db.session.add(scheme)
+    return scheme
+
+
 @app.route("/admin/scholarships", methods=["GET", "POST"])
 def admin_scholarships():
     user, response = require_admin()
@@ -6301,24 +7024,23 @@ def admin_scholarships():
         if error:
             flash(error, "error")
             return redirect(url_for("admin_scholarships"))
-        if action == "update":
-            scheme = db.session.get(ScholarshipScheme, request.form.get("scheme_id", type=int)) or abort(404)
-        elif action == "add":
-            scheme = ScholarshipScheme(
-                created_at=now, is_active=True,
-                sort_order=(db.session.query(db.func.max(ScholarshipScheme.sort_order)).scalar() or 0) + 1,
-            )
-            db.session.add(scheme)
-        else:
-            abort(400)
-        for field, value in values.items():
-            setattr(scheme, field, value)
-        scheme.updated_at = now
-        db.session.flush()
-        audit(user, action, "scholarship_scheme", scheme.id,
-              f"{'Added' if action == 'add' else 'Updated'} scheme {values['scheme_name']} ({values['department']})",
-              **values)
         try:
+            if action == "update":
+                scheme = db.session.get(ScholarshipScheme, request.form.get("scheme_id", type=int)) or abort(404)
+                for field, value in values.items():
+                    setattr(scheme, field, value)
+                scheme.updated_at = now
+            elif action == "add":
+                scheme = add_scholarship_scheme_record(
+                    values, now,
+                    (db.session.query(db.func.max(ScholarshipScheme.sort_order)).scalar() or 0) + 1,
+                )
+            else:
+                abort(400)
+            db.session.flush()
+            audit(user, action, "scholarship_scheme", scheme.id,
+                  f"{'Added' if action == 'add' else 'Updated'} scheme {values['scheme_name']} ({values['department']})",
+                  **values)
             db.session.commit()
         except IntegrityError:
             db.session.rollback()
@@ -6442,6 +7164,16 @@ def provision_sac_teachers():
     click.echo(f"Created {len(created)} class teacher login(s): {', '.join(created) or 'none'}.")
 
 
+@app.cli.command("provision-standard-teachers")
+def provision_standard_teachers():
+    """Create missing lowercase class teacher logins (fybcs, tybcs, etc.) without overwriting existing accounts."""
+    created, conflicts = provision_standard_class_teachers()
+    click.echo(f"Created {len(created)} standard class teacher login(s): {', '.join(created) or 'none'}.")
+    if conflicts:
+        conflict_list = ", ".join(f"{name} ({role})" for name, role, _ in conflicts)
+        click.echo(f"Skipped {len(conflicts)} existing username(s) without overwriting: {conflict_list}.")
+
+
 @app.cli.command("provision-class-staff")
 @click.option(
     "--password-env",
@@ -6464,7 +7196,6 @@ def provision_class_staff(password_env):
             for class_name in class_names:
                 for role, username in (
                     ("teacher", staff_class_username(class_name)),
-                    ("admin", staff_class_username(class_name, admin=True)),
                 ):
                     account = User.query.filter_by(username=username).first()
                     if account and account.role != role:
@@ -6720,23 +7451,88 @@ DEFAULT_SCHOLARSHIP_SCHEMES = (
 )
 
 
+def seed_bsc_specialisations():
+    created = 0
+    for name in BSC_SPECIALISATION_NAMES:
+        if not BScSpecialisation.query.filter_by(name=name).first():
+            db.session.add(BScSpecialisation(name=name, is_enabled=False))
+            created += 1
+    if created:
+        db.session.commit()
+    return created
+
+
 def seed_scholarship_schemes():
     """Fill an empty scholarship catalogue once; afterwards the admin manages it."""
     if ScholarshipScheme.query.first():
         return 0
     now = datetime.now(timezone.utc)
-    for order, (department, name, categories, description) in enumerate(DEFAULT_SCHOLARSHIP_SCHEMES, start=1):
-        db.session.add(ScholarshipScheme(
-            scheme_name=name, department=department, eligible_categories=categories,
-            description=description, academic_year="", sort_order=order, is_active=True,
-            created_at=now, updated_at=now,
-        ))
     try:
+        for order, (department, name, categories, description) in enumerate(DEFAULT_SCHOLARSHIP_SCHEMES, start=1):
+            add_scholarship_scheme_record({
+                "scheme_name": name, "department": department,
+                "eligible_categories": categories, "description": description,
+                "academic_year": "",
+            }, now, order)
         db.session.commit()
     except IntegrityError:
         db.session.rollback()  # seeded by another server instance at the same time
         return 0
     return len(DEFAULT_SCHOLARSHIP_SCHEMES)
+
+
+def migrate_legacy_scholarship_scheme_sqlite(connection):
+    """Add current catalogue fields while retaining legacy SQLite scheme data."""
+    if connection.dialect.name != "sqlite":
+        return
+    columns = {
+        column["name"] for column in inspect(connection).get_columns("scholarship_scheme")
+    }
+    missing = {"scheme_name", "eligible_categories", "sort_order"} - columns
+    if not missing:
+        return
+    preparer = connection.dialect.identifier_preparer
+    table = preparer.quote("scholarship_scheme")
+    if "scheme_name" in missing:
+        if "name" not in columns and connection.execute(text(
+            f"SELECT COUNT(*) FROM {table}"
+        )).scalar():
+            raise RuntimeError("Existing scholarship schemes have no name column to migrate.")
+        connection.execute(text(
+            f"ALTER TABLE {table} ADD COLUMN scheme_name VARCHAR(150) NOT NULL DEFAULT ''"
+        ))
+        if "name" in columns:
+            connection.execute(text(
+                f"UPDATE {table} SET scheme_name = name"
+            ))
+    if "eligible_categories" in missing:
+        connection.execute(text(
+            f"ALTER TABLE {table} ADD COLUMN eligible_categories TEXT NOT NULL DEFAULT 'ALL'"
+        ))
+        if "categories" in columns:
+            for scheme_id, legacy_categories in connection.execute(text(
+                f"SELECT id, categories FROM {table}"
+            )):
+                keys = {
+                    CATEGORY_SCHEME_KEY.get(label.strip(), label.strip().upper())
+                    for label in (legacy_categories or "").replace("|", ",").split(",")
+                    if label.strip()
+                }
+                # Minority status can apply across caste categories in this form.
+                if not keys or keys & {"*", "MINORITY", "ALL"}:
+                    keys = {"ALL"}
+                else:
+                    keys &= set(SCHEME_CATEGORY_KEYS)
+                    if not keys:
+                        keys = {"ALL"}
+                connection.execute(text(
+                    f"UPDATE {table} SET eligible_categories = :categories WHERE id = :id"
+                ), {"categories": ",".join(sorted(keys)), "id": scheme_id})
+    if "sort_order" in missing:
+        connection.execute(text(
+            f"ALTER TABLE {table} ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0"
+        ))
+        connection.execute(text(f"UPDATE {table} SET sort_order = id"))
 
 
 # --------------------------------------------------
@@ -6750,6 +7546,7 @@ with app.app_context():
             "email": "VARCHAR(254)",
             "assigned_faculty": "VARCHAR(100)",
             "assigned_class_name": "VARCHAR(100)",
+            "assigned_specialisation": "VARCHAR(80)",
             "assigned_academic_year": "VARCHAR(20)",
             "is_active": "BOOLEAN NOT NULL DEFAULT TRUE",
             "must_change_password": "BOOLEAN NOT NULL DEFAULT FALSE",
@@ -6758,6 +7555,7 @@ with app.app_context():
             "locked_until": "TIMESTAMP WITH TIME ZONE",
         },
         "student": {
+            "specialisation": "VARCHAR(80)",
             "aadhaar_number": "VARCHAR(12)",
             "photo_filename": "VARCHAR(255)",
             "mother_name": "VARCHAR(150) DEFAULT ''",
@@ -6773,6 +7571,7 @@ with app.app_context():
             "current_semester": "VARCHAR(30)",
         },
         "sac_record": {
+            "specialisation": "VARCHAR(80)",
             "student_photo": "VARCHAR(255)",
             "student_signature": "VARCHAR(255)",
             "teacher_approved_by_id": "INTEGER",
@@ -6800,6 +7599,11 @@ with app.app_context():
         },
         "syllabus_subject": {
             "option_label": "VARCHAR(100)",
+            "specialisation": "VARCHAR(80)",
+            "identity_key": "VARCHAR(160) NOT NULL DEFAULT ''",
+        },
+        "elective_group_rule": {
+            "specialisation": "VARCHAR(80)",
         },
         "syllabus_pattern": {
             "university_name": f"VARCHAR(150) DEFAULT '{DEFAULT_UNIVERSITY}'",
@@ -6816,6 +7620,7 @@ with app.app_context():
         },
     }
     with db.engine.begin() as connection:
+        migrate_legacy_scholarship_scheme_sqlite(connection)
         preparer = connection.dialect.identifier_preparer
         for table, columns in migrations.items():
             existing_columns = {
@@ -6828,6 +7633,31 @@ with app.app_context():
                         f"ALTER TABLE {preparer.quote(table)} "
                         f"ADD COLUMN {preparer.quote(column)} {column_type}"
                     ))
+        existing_subjects = connection.execute(text(
+            "SELECT id, course_code, name, elective_group, option_label, identity_key "
+            "FROM syllabus_subject"
+        )).mappings().all()
+        for subject in existing_subjects:
+            if not subject["identity_key"]:
+                key = syllabus_identity(subject)
+                connection.execute(text(
+                    "UPDATE syllabus_subject SET identity_key = :key WHERE id = :id"
+                ), {"key": key, "id": subject["id"]})
+        # Existing records are kept intact. A database identity index is added only
+        # when old rows do not already conflict under the new academic identity.
+        collisions = connection.execute(text(
+            "SELECT pattern_id, faculty, class_name, semester, COALESCE(specialisation, ''), "
+            "identity_key, COUNT(*) FROM syllabus_subject GROUP BY pattern_id, faculty, "
+            "class_name, semester, COALESCE(specialisation, ''), identity_key HAVING COUNT(*) > 1"
+        )).first()
+        if not collisions:
+            connection.execute(text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_syllabus_subject_academic_identity "
+                "ON syllabus_subject (pattern_id, faculty, class_name, semester, "
+                "COALESCE(specialisation, ''), identity_key)"
+            ))
+        else:
+            app.logger.warning("Existing syllabus duplicates need review before creating the specialisation identity index.")
         connection.execute(text(
             "UPDATE sac_record SET submitted_at = created_at "
             "WHERE submitted_at IS NULL AND status IN "
@@ -6867,6 +7697,7 @@ with app.app_context():
         bind=db.engine, checkfirst=True
     )
     ensure_sac_record_identity_index()
+    seed_bsc_specialisations()
     try:
         seed_scholarship_schemes()
         if os.getenv("CLASS_TEACHER_LOGINS", "true").strip().lower() != "false":
@@ -6913,7 +7744,7 @@ def ensure_local_admin(reset_passwords=True):
             print(f"Local {role} login -> username: {username}  password: {shown_password}")
         db.session.commit()
         print("Admin: /admin/login   Teacher: /teacher/login")
-        load_bundled_syllabus(verify=DEMO_MODE, publish=DEMO_MODE)
+        load_bundled_syllabus(verify=True, publish=True)
 
 
 def seed_demo_data():
@@ -6986,7 +7817,14 @@ elif EASY_STAFF_LOGINS:
     with app.app_context():
         try:
             ensure_local_admin(reset_passwords=False)
-            load_bundled_syllabus(verify=False, publish=False)
+            load_bundled_syllabus(verify=True, publish=True)
+        except (IntegrityError, SQLAlchemyError):
+            db.session.rollback()
+elif IS_PRODUCTION:
+    # Production (Vercel / Render): ensure bundled official syllabi are published automatically.
+    with app.app_context():
+        try:
+            load_bundled_syllabus(verify=True, publish=True)
         except (IntegrityError, SQLAlchemyError):
             db.session.rollback()
 

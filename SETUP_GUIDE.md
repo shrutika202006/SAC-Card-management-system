@@ -1,6 +1,6 @@
 # SAC Management System — पूर्ण Setup आणि वापर Guide
 
-Sharadabai Pawar Mahila Arts, Commerce and Science College
+Shardabai Pawar Arts, Commerce and Science College
 Student Academic Card (SAC) Portal
 
 ---

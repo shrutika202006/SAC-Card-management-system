@@ -8,8 +8,8 @@
         <header class="ws-head">
             <div>
                 <p class="ws-crumb">Class teacher <span aria-hidden="true">/</span> Dashboard</p>
-                <h2>{{ 'All Classes' if sees_all else logged_user.assigned_class_name }} Students</h2>
-                <p class="ws-sub">{{ 'All faculties' if sees_all else logged_user.assigned_faculty }} · {{ pagination.total }} student(s) in this view</p>
+                <h2>{{ 'All Classes' if sees_all else logged_user.assigned_class_name }}{% if not sees_all and logged_user.assigned_specialisation %} · {{ logged_user.assigned_specialisation }}{% endif %} Students</h2>
+                <p class="ws-sub">Teacher: <strong>{{ logged_user.username }}</strong> · {{ 'All faculties' if sees_all else logged_user.assigned_faculty }}{% if not sees_all and logged_user.assigned_specialisation %} · Specialisation: {{ logged_user.assigned_specialisation }}{% endif %} · {{ pagination.total }} submitted student(s) in this view</p>
             </div>
             <div class="ws-actions">
                 <a class="tool-btn tool-lg" href="{{ url_for('export_students', q=search) }}">{{ icon('download', 17) }} Download Excel</a>
@@ -20,10 +20,16 @@
         <section class="stats-grid stats-4" aria-label="Class statistics">
             <article class="stat-card">
                 <span class="stat-icon">{{ icon('users', 20) }}</span>
-                <span class="stat-label">Students</span>
+                <span class="stat-label">Total Registered</span>
                 <strong class="stat-value">{{ stats.students }}</strong>
-                <span class="stat-note">Active profiles</span>
+                <span class="stat-note">Active class profiles</span>
             </article>
+            <a class="stat-card stat-link" href="{{ url_for('teacher_dashboard', **dict(filter_args, status='submitted')) }}">
+                <span class="stat-icon">{{ icon('file', 20) }}</span>
+                <span class="stat-label">SAC Submitted</span>
+                <strong class="stat-value">{{ stats.submitted }}</strong>
+                <span class="stat-note">Filled &amp; submitted cards</span>
+            </a>
             <a class="stat-card pending-stat stat-link" href="{{ url_for('teacher_dashboard', **dict(filter_args, status='pending')) }}">
                 <span class="stat-icon">{{ icon('clock', 20) }}</span>
                 <span class="stat-label">Pending</span>
@@ -35,12 +41,6 @@
                 <span class="stat-label">Approved</span>
                 <strong class="stat-value">{{ stats.approved }}</strong>
                 <span class="stat-note">By you or final</span>
-            </a>
-            <a class="stat-card rejected-stat stat-link" href="{{ url_for('teacher_dashboard', **dict(filter_args, status='rejected')) }}">
-                <span class="stat-icon">{{ icon('x', 20) }}</span>
-                <span class="stat-label">Rejected</span>
-                <strong class="stat-value">{{ stats.rejected }}</strong>
-                <span class="stat-note">With a reason</span>
             </a>
         </section>
 
@@ -87,30 +87,37 @@
                 <table class="admin-table teacher-table">
                     <thead>
                         <tr>
-                            <th>Photo</th>
-                            <th>Student</th>
-                            <th>PRN / Roll No.</th>
-                            <th>Faculty / Class</th>
+                            <th>Sr. No.</th>
+                            <th>Student Name</th>
+                            <th>PRN / Student ID</th>
+                            <th>Stream</th>
+                            <th>Class</th>
+                            <th>Specialisation</th>
                             <th>Semester</th>
-                            <th>Submitted</th>
-                            <th>Status</th>
-                            <th>Actions</th>
+                            <th>SAC Card Status</th>
+                            <th>Submitted Date</th>
+                            <th>View Profile</th>
+                            <th>View SAC Card</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for student in pagination.items %}
                         {% set latest = latest_records.get(student.id) %}
                         <tr>
+                            <td>{{ (pagination.page - 1) * pagination.per_page + loop.index }}</td>
                             <td>
-                                {% if student.photo_filename or (latest and latest.student_photo) %}
-                                <img class="table-photo" loading="lazy" src="{{ url_for('admin_student_photo', student_id=student.id) }}" alt="Photo of {{ student.name or 'student' }}" width="44" height="54">
-                                {% else %}<span class="photo-missing" aria-label="No photo">—</span>{% endif %}
+                                <div class="student-cell">
+                                    {% if student.photo_filename or (latest and latest.student_photo) %}
+                                    <img class="table-photo" loading="lazy" src="{{ url_for('admin_student_photo', student_id=student.id) }}" alt="Photo of {{ student.name or 'student' }}" width="36" height="44">
+                                    {% endif %}
+                                    <span><strong>{{ student.name or student.user.username }}</strong><br><small class="muted">{{ student.user.email or '' }}</small></span>
+                                </div>
                             </td>
-                            <td><strong>{{ student.name or student.user.username }}</strong><br><small class="muted">{{ student.user.email or '' }}</small></td>
                             <td>{{ student.prn or '—' }}<br><small class="muted">Roll {{ student.roll_no or '—' }}</small></td>
-                            <td>{{ student.faculty or '—' }}<br><small class="muted">{{ student.class_name or '—' }}</small></td>
+                            <td>{{ student.faculty or '—' }}</td>
+                            <td>{{ student.class_name or '—' }}</td>
+                            <td>{{ student.specialisation or (latest.specialisation if latest and latest.specialisation else '—') }}</td>
                             <td>{% if latest %}{{ latest.semester|sem_label }}<br><small class="muted">{{ latest.academic_year }}</small>{% else %}—{% endif %}</td>
-                            <td>{% if latest and latest.submitted_at %}{{ latest.submitted_at.strftime('%d %b %Y') }}{% else %}—{% endif %}</td>
                             <td>
                                 {% if latest %}
                                 <span class="badge status-{{ latest.status|lower|replace(' ', '-') }}">
@@ -121,12 +128,13 @@
                                 <span class="badge status-draft">No SAC application</span>
                                 {% endif %}
                             </td>
+                            <td>{% if latest and latest.submitted_at %}{{ latest.submitted_at.strftime('%d %b %Y') }}{% else %}—{% endif %}</td>
+                            <td><a class="tool-btn" href="{{ url_for('admin_student_detail', student_id=student.id) }}">Profile</a></td>
                             <td>
                                 <div class="admin-actions">
                                     {% if latest %}
-                                    <a class="mini-btn" href="{{ url_for('admin_application_detail', sac_id=latest.id) }}">{{ 'Review' if latest.status in ['Submitted', 'Under Verification'] else 'View' }}</a>
-                                    {% endif %}
-                                    <a href="{{ url_for('admin_student_detail', student_id=student.id) }}">Profile</a>
+                                    <a class="mini-btn" href="{{ url_for('admin_application_detail', sac_id=latest.id) }}">{{ 'Review' if latest.status in ['Submitted', 'Under Verification'] else 'View SAC' }}</a>
+                                    {% else %}—{% endif %}
                                     <details class="row-edit">
                                         <summary class="tool-btn tool-danger">Delete</summary>
                                         <form method="post" class="student-delete-form row-edit-form"
@@ -157,11 +165,11 @@
                             </td>
                         </tr>
                         {% else %}
-                        <tr><td colspan="8" class="empty-cell">
+                        <tr><td colspan="11" class="empty-cell">
                             <div class="empty-state">
                                 <span class="empty-icon">{{ icon('users', 26) }}</span>
-                                <strong>No students match this class and filter.</strong>
-                                <span>Students appear here after they register and choose {{ 'their class' if sees_all else logged_user.assigned_class_name }} in their profile.</span>
+                                <strong>No submitted SAC cards match this class and filter.</strong>
+                                <span>Students appear here after they submit their SAC card for {{ 'their class' if sees_all else logged_user.assigned_class_name }}.</span>
                             </div>
                         </td></tr>
                         {% endfor %}

@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from sqlalchemy import create_engine, text
 from werkzeug.datastructures import FileStorage
 
 TEST_ROOT = tempfile.mkdtemp(prefix="sac-workflow-tests-")
@@ -26,6 +27,35 @@ def tearDownModule():
         sac.db.session.remove()
         sac.db.engine.dispose()
     shutil.rmtree(TEST_ROOT, ignore_errors=True)
+
+
+class LegacyScholarshipMigrationTests(unittest.TestCase):
+    def test_legacy_columns_are_backfilled_once(self):
+        engine = create_engine('sqlite://')
+        try:
+            with engine.begin() as connection:
+                connection.execute(text(
+                    'CREATE TABLE scholarship_scheme ('
+                    'id INTEGER PRIMARY KEY, name VARCHAR(150) NOT NULL, '
+                    'categories VARCHAR(500) NOT NULL)'
+                ))
+                connection.execute(text(
+                    "INSERT INTO scholarship_scheme (id, name, categories) VALUES "
+                    "(1, 'Legacy SC scheme', 'Scheduled Caste (SC)'), "
+                    "(2, 'Legacy minority scheme', 'Minority')"
+                ))
+                sac.migrate_legacy_scholarship_scheme_sqlite(connection)
+                sac.migrate_legacy_scholarship_scheme_sqlite(connection)
+                rows = connection.execute(text(
+                    'SELECT id, name, categories, scheme_name, eligible_categories, '
+                    'sort_order FROM scholarship_scheme ORDER BY id'
+                )).all()
+            self.assertEqual(rows, [
+                (1, 'Legacy SC scheme', 'Scheduled Caste (SC)', 'Legacy SC scheme', 'SC', 1),
+                (2, 'Legacy minority scheme', 'Minority', 'Legacy minority scheme', 'ALL', 2),
+            ])
+        finally:
+            engine.dispose()
 
 
 class WorkflowFixture:
@@ -61,6 +91,7 @@ class WorkflowFixture:
         with sac.app.app_context():
             sac.db.drop_all()
             sac.db.create_all()
+            sac.seed_bsc_specialisations()
 
             self.student = sac.User(
                 username="student-test",
@@ -513,10 +544,10 @@ class SACWorkflowTests(WorkflowFixture, unittest.TestCase):
 
         with sac.app.app_context():
             teacher = sac.User.query.filter_by(username="Tybcs123").one()
-            admin = sac.User.query.filter_by(username="TybcsAdmin123").one()
+            self.assertIsNone(sac.User.query.filter_by(username="TybcsAdmin123").first())
+            self.assertEqual(sac.User.query.filter_by(role="admin").count(), 0)
             self.assertEqual((teacher.role, teacher.assigned_faculty, teacher.assigned_class_name),
                              ("teacher", "BCS / B.Sc. Computer Science", "TYBCS"))
-            self.assertEqual(admin.role, "admin")
             self.assertTrue(teacher.must_change_password)
             self.assertNotEqual(teacher.password_hash, "SAC@Tybcs123")
             self.assertTrue(sac.check_password_hash(teacher.password_hash, "SAC@Tybcs123"))
@@ -2776,19 +2807,36 @@ class ClassWiseTeacherFeatureTests(WorkflowFixture, unittest.TestCase):
 
     def test_old_syllabus_pattern_stays_with_its_own_batches(self):
         with sac.app.app_context():
+            physics = sac.BScSpecialisation.query.filter_by(name="Physics").first()
+            physics.is_enabled = True
             old = sac.SyllabusPattern(name="Old Pattern", effective_from=2019, effective_to=2023,
                                       status="Published", created_at=sac.datetime.now(sac.timezone.utc))
             sac.db.session.add(old)
             sac.db.session.flush()
+            subject_values = {
+                "faculty": "B.Sc.", "class_name": "TYBSc", "semester": "Semester V",
+                "specialisation": "Physics", "category": "Major",
+                "name": "Old Physics Paper", "course_code": "OLD501", "credits": "4",
+                "subject_type": "Compulsory", "elective_group": None, "option_label": None,
+            }
             sac.db.session.add(sac.SyllabusSubject(
-                pattern_id=old.id, faculty="B.Sc.", class_name="TYBSc", semester="Semester V",
-                name="Old Physics Paper", course_code="OLD501", credits="4", is_verified=True,
+                pattern_id=old.id,
+                identity_key=sac.syllabus_identity(subject_values),
+                is_verified=True,
+                **subject_values,
+            ))
+            sac.db.session.add(sac.SyllabusPublication(
+                pattern_id=old.id, faculty="B.Sc.", specialisation="Physics",
+                class_name="TYBSc", semester="Semester V", is_published=True,
             ))
             sac.db.session.commit()
+            # Without specialisation or for a different specialisation, nothing leaks.
+            self.assertIsNone(sac.syllabus_offering("B.Sc.", "TYBSc", "Semester V", "2025-26"))
+            self.assertIsNone(sac.syllabus_offering("B.Sc.", "TYBSc", "Semester V", "2025-26", "Botany"))
             # TY in 2025-26 was admitted in 2023: still on the old pattern.
-            self.assertIsNotNone(sac.syllabus_offering("B.Sc.", "TYBSc", "Semester V", "2025-26"))
+            self.assertIsNotNone(sac.syllabus_offering("B.Sc.", "TYBSc", "Semester V", "2025-26", "Physics"))
             # TY in 2026-27 was admitted in 2024: the old pattern no longer applies.
-            self.assertIsNone(sac.syllabus_offering("B.Sc.", "TYBSc", "Semester V", "2026-27"))
+            self.assertIsNone(sac.syllabus_offering("B.Sc.", "TYBSc", "Semester V", "2026-27", "Physics"))
 
     def test_sac_form_scholarship_hostel_activities_and_previous_result(self):
         student = sac.app.test_client()
@@ -2884,6 +2932,7 @@ class ClassWiseTeacherFeatureTests(WorkflowFixture, unittest.TestCase):
         self.assertIn("Previous Semester Result", pdf_text)
         self.assertIn("ADT Hostel", pdf_text)
         self.assertIn("Shardanagar", pdf_text)
+        self.assertIn(sac.COLLEGE, pdf_text)
         self.assertNotIn("Division", pdf_text)
 
     def test_legacy_yes_result_stays_valid_and_admin_manages_schemes(self):
@@ -2956,11 +3005,490 @@ class ClassWiseTeacherFeatureTests(WorkflowFixture, unittest.TestCase):
         self.assertEqual(home.headers.get("X-Content-Type-Options"), "nosniff")
 
     def test_header_uses_correct_college_name_and_location(self):
-        home = sac.app.test_client().get("/").get_data(as_text=True)
-        self.assertIn("Sharadabai Pawar Mahila Arts, Commerce and Science College", home)
+        client = sac.app.test_client()
+        for path in ("/", "/register", "/login", "/teacher/login", "/admin/login"):
+            response = client.get(path)
+            self.assertEqual(response.status_code, 200, path)
+            self.assertIn(sac.COLLEGE, response.get_data(as_text=True), path)
+        home = client.get("/").get_data(as_text=True)
         self.assertIn("Shardanagar, Malegaon Bk., Baramati, Pune, Maharashtra", home)
         self.assertIn("Agricultural Development Trust", home)
         self.assertNotIn("Shardanager", home)
+        student = sac.app.test_client()
+        with student.session_transaction() as session:
+            session["user_id"] = self.students["FYBSc"]["user_id"]
+        self.assertIn(sac.COLLEGE, student.get("/profile").get_data(as_text=True))
+        record_id = self.students["FYBSc"]["record_id"]
+        self.assertIn(sac.COLLEGE, student.get(f"/sac/{record_id}/preview").get_data(as_text=True))
+        admin, login_response = self.staff_login("main-admin", "admin-password", admin=True)
+        self.assertEqual(login_response.status_code, 302)
+        self.assertIn(sac.COLLEGE, admin.get("/admin").get_data(as_text=True))
+
+
+class BScSpecialisationTests(WorkflowFixture, unittest.TestCase):
+    """End-to-end tests for B.Sc. specialisations, publication scoping, import logs, and migrations."""
+
+    def setUp(self):
+        super().setUp()
+        with sac.app.app_context():
+            admin = sac.User(
+                username="bsc-admin",
+                password_hash=sac.generate_password_hash("admin-password"),
+                role="admin", assigned_faculty="*", assigned_class_name="*",
+            )
+            sac.db.session.add(admin)
+            sac.db.session.commit()
+        self.admin_client = sac.app.test_client()
+        self.admin_client.post("/admin/login", data={"username": "bsc-admin", "password": "admin-password"})
+        self.student_client.post("/login", data={"email": "student@example.edu", "password": "student-password"})
+
+    def test_admin_manages_bsc_specialisations_and_keeps_records_on_disable(self):
+        page = self.admin_client.get("/admin/syllabus").get_data(as_text=True)
+        self.assertIn("B.Sc. Specialisations", page)
+        self.assertIn("Botany", page)
+
+        with sac.app.app_context():
+            botany = sac.BScSpecialisation.query.filter_by(name="Botany").first()
+            self.assertFalse(botany.is_enabled)
+            botany_id = botany.id
+
+        enable = self.admin_client.post(
+            "/admin/syllabus/bsc-specialisations",
+            data={"action": "toggle", "specialisation_id": str(botany_id)},
+            follow_redirects=True,
+        )
+        self.assertIn("now enabled", enable.get_data(as_text=True))
+
+        added = self.admin_client.post(
+            "/admin/syllabus/bsc-specialisations",
+            data={"action": "add", "name": "Biotechnology"},
+            follow_redirects=True,
+        )
+        self.assertIn("Biotechnology", added.get_data(as_text=True))
+
+        with sac.app.app_context():
+            self.assertTrue(sac.db.session.get(sac.BScSpecialisation, botany_id).is_enabled)
+            biotech = sac.BScSpecialisation.query.filter_by(name="Biotechnology").first()
+            self.assertIsNotNone(biotech)
+            self.assertFalse(biotech.is_enabled)
+            self.assertTrue(sac.AuditLog.query.filter_by(entity_type="bsc_specialisation").count() >= 2)
+
+        # Disabling preserves student/syllabus records
+        with sac.app.app_context():
+            student = sac.db.session.get(sac.Student, self.student_profile_id)
+            student.faculty = "B.Sc."
+            student.specialisation = "Botany"
+            sac.db.session.commit()
+
+        disable = self.admin_client.post(
+            "/admin/syllabus/bsc-specialisations",
+            data={"action": "toggle", "specialisation_id": str(botany_id)},
+            follow_redirects=True,
+        )
+        self.assertIn("now disabled", disable.get_data(as_text=True))
+        with sac.app.app_context():
+            self.assertFalse(sac.db.session.get(sac.BScSpecialisation, botany_id).is_enabled)
+            self.assertEqual(sac.db.session.get(sac.Student, self.student_profile_id).specialisation, "Botany")
+
+    def test_upsert_identity_key_import_log_and_publication_isolation(self):
+        with sac.app.app_context():
+            for spec_name in ("Botany", "Chemistry"):
+                sac.BScSpecialisation.query.filter_by(name=spec_name).first().is_enabled = True
+            sac.db.session.commit()
+
+        self.admin_client.post("/admin/syllabus", data={"name": "BSc NEP 2024", "effective_from": "2024"})
+        with sac.app.app_context():
+            pattern_id = sac.SyllabusPattern.query.one().id
+
+        csv_data = (
+            "Faculty,Specialisation,Class,Semester,Category,Subject Name,Course Code,Credits,Type,Elective Group,Choose Count,Option\n"
+            "B.Sc.,Botany,FYBSc,Semester I,Major,Plant Diversity,BOT-101,2,Compulsory,,,\n"
+            "B.Sc.,Botany,FYBSc,Semester I,AEC,English Common,AEC-101,2,Compulsory,,,\n"
+            "B.Sc.,Botany,FYBSc,Semester I,OE,Agro-tourism,OE-101,2,Optional,Botany OE,1,Agro\n"
+            "B.Sc.,Botany,FYBSc,Semester I,OE,Medicinal Plants,OE-102,2,Optional,Botany OE,1,Medicinal\n"
+            "B.Sc.,Chemistry,FYBSc,Semester I,AEC,English Common,AEC-101,2,Compulsory,,,\n"
+            "B.Sc.,Chemistry,FYBSc,Semester I,Major,Inorganic Chemistry,CHE-101,2,Compulsory,,,\n"
+            "B.Sc.,,FYBSc,Semester I,Major,Missing Spec Row,BAD-101,2,Compulsory,,,\n"
+            "B.Sc.,Botany,SYBSc,Semester III,Major,Plant Physiology,BOT-201,2,Compulsory,,,\n"
+            "B.Sc.,Botany,TYBSc,Semester V,Major,Taxonomy,BOT-301,2,Compulsory,,,\n"
+        )
+        imp = self.admin_client.post(
+            f"/admin/syllabus/{pattern_id}/import",
+            data={"file": (io.BytesIO(csv_data.encode("utf-8")), "bsc_test.csv")},
+            content_type="multipart/form-data", follow_redirects=True,
+        )
+        page = imp.get_data(as_text=True)
+        self.assertIn("8 added", page)
+        self.assertIn("bsc_test.csv", page)
+
+        with sac.app.app_context():
+            # Every inserted row must have a non-empty identity_key.
+            all_rows = sac.SyllabusSubject.query.filter_by(pattern_id=pattern_id).all()
+            self.assertEqual(len(all_rows), 8)
+            self.assertTrue(all(row.identity_key for row in all_rows))
+            # Same course code AEC-101 safely exists under both Botany and Chemistry.
+            aec_specs = sorted(
+                r.specialisation for r in sac.SyllabusSubject.query.filter_by(course_code="AEC-101").all()
+            )
+            self.assertEqual(aec_specs, ["Botany", "Chemistry"])
+            # Import log persisted
+            log = sac.SyllabusImportLog.query.filter_by(pattern_id=pattern_id).one()
+            self.assertEqual((log.added, log.updated, log.skipped), (8, 0, 1))
+            self.assertIn("specialisation", log.details.lower())
+
+        # Cannot publish Botany Sem I before verifying
+        refuse = self.admin_client.post(
+            f"/admin/syllabus/{pattern_id}/publication",
+            data={"faculty": "B.Sc.", "specialisation": "Botany", "class_name": "FYBSc", "semester": "Semester I", "action": "publish"},
+            follow_redirects=True,
+        )
+        self.assertIn("Verify FYBSc (Botany) Semester I subjects before publishing", refuse.get_data(as_text=True))
+
+        # Verify & publish pattern + Botany FY/SY/TY scopes (leave Chemistry unpublished!)
+        for cls_name, sem in (("FYBSc", "Semester I"), ("SYBSc", "Semester III"), ("TYBSc", "Semester V")):
+            self.admin_client.post(
+                f"/admin/syllabus/{pattern_id}/verify",
+                data={"faculty": "B.Sc.", "specialisation": "Botany", "class_name": cls_name, "semester": sem, "action": "verify"},
+            )
+            self.admin_client.post(
+                f"/admin/syllabus/{pattern_id}/publication",
+                data={"faculty": "B.Sc.", "specialisation": "Botany", "class_name": cls_name, "semester": sem, "action": "publish"},
+            )
+        self.admin_client.post(f"/admin/syllabus/{pattern_id}/status", data={"action": "publish"})
+
+        with sac.app.app_context():
+            # Botany FY/SY/TY resolve cleanly
+            self.assertIsNotNone(sac.syllabus_offering("B.Sc.", "FYBSc", "Semester I", "2024-25", "Botany"))
+            self.assertIsNotNone(sac.syllabus_offering("B.Sc.", "SYBSc", "Semester III", "2025-26", "Botany"))
+            self.assertIsNotNone(sac.syllabus_offering("B.Sc.", "TYBSc", "Semester V", "2026-27", "Botany"))
+            # Chemistry Sem I and Botany Sem II stay hidden
+            self.assertIsNone(sac.syllabus_offering("B.Sc.", "FYBSc", "Semester I", "2024-25", "Chemistry"))
+            self.assertIsNone(sac.syllabus_offering("B.Sc.", "FYBSc", "Semester II", "2024-25", "Botany"))
+            self.assertIsNone(sac.syllabus_offering("B.Sc.", "FYBSc", "Semester I", "2024-25", None))
+
+        # FY/SY/TY student card flow + /api/syllabus + PDF download
+        api_bot = self.student_client.get(
+            "/api/syllabus?faculty=B.Sc.&class_name=FYBSc&semester=Semester+I&academic_year=2024-25&specialisation=Botany"
+        ).get_json()
+        self.assertEqual(api_bot["status"], "published")
+        api_chem = self.student_client.get(
+            "/api/syllabus?faculty=B.Sc.&class_name=FYBSc&semester=Semester+I&academic_year=2024-25&specialisation=Chemistry"
+        ).get_json()
+        self.assertEqual(api_chem["status"], "pending")
+
+        with sac.app.app_context():
+            student = sac.db.session.get(sac.Student, self.student_profile_id)
+            student.faculty = "B.Sc."
+            student.class_name = "FYBSc"
+            student.specialisation = "Botany"
+            # Add valid photo marker if needed for /sac/new
+            card_fy = sac.SACRecord(
+                student_id=student.id, faculty="B.Sc.", class_name="FYBSc", specialisation="Botany",
+                academic_year="2024-25", semester="Semester I", status="Draft",
+                **{key: value for key, value in self.valid_academic_values().items()},
+            )
+            card_sy = sac.SACRecord(
+                student_id=student.id, faculty="B.Sc.", class_name="SYBSc", specialisation="Botany",
+                academic_year="2025-26", semester="Semester III", status="Draft",
+                **{key: value for key, value in self.valid_academic_values().items()},
+            )
+            card_ty = sac.SACRecord(
+                student_id=student.id, faculty="B.Sc.", class_name="TYBSc", specialisation="Botany",
+                academic_year="2026-27", semester="Semester V", status="Draft",
+                **{key: value for key, value in self.valid_academic_values().items()},
+            )
+            sac.db.session.add_all([card_fy, card_sy, card_ty])
+            sac.db.session.flush()
+            self.assertTrue(sac.fill_card_subjects(card_sy))
+            self.assertTrue(sac.fill_card_subjects(card_ty))
+            sac.db.session.commit()
+            fy_id, sy_id, ty_id = card_fy.id, card_sy.id, card_ty.id
+
+        fy_page = self.student_client.get(f"/sac/{fy_id}/subjects").get_data(as_text=True)
+        self.assertIn("Plant Diversity", fy_page)
+        self.assertIn("Botany", fy_page)
+        self.assertNotIn("Inorganic Chemistry", fy_page)
+
+        saved_fy = self.student_client.post(
+            f"/sac/{fy_id}/subjects", data={"group_Botany OE": "opt:Agro"},
+        )
+        self.assertEqual(saved_fy.status_code, 302)
+        with sac.app.app_context():
+            fy_names = sorted(s.name for s in sac.db.session.get(sac.SACRecord, fy_id).subjects)
+            sy_names = sorted(s.name for s in sac.db.session.get(sac.SACRecord, sy_id).subjects)
+            ty_names = sorted(s.name for s in sac.db.session.get(sac.SACRecord, ty_id).subjects)
+            self.assertEqual(fy_names, ["Agro-tourism", "English Common", "Plant Diversity"])
+            self.assertEqual(sy_names, ["Plant Physiology"])
+            self.assertEqual(ty_names, ["Taxonomy"])
+
+        pdf_fy = self.student_client.get(f"/download-sample-sac/{fy_id}")
+        self.assertEqual(pdf_fy.status_code, 200)
+        self.assertEqual(pdf_fy.mimetype, "application/pdf")
+
+        # Unverifying Botany Sem I automatically unpublishes its SyllabusPublication.
+        self.admin_client.post(
+            f"/admin/syllabus/{pattern_id}/verify",
+            data={"faculty": "B.Sc.", "specialisation": "Botany", "class_name": "FYBSc", "semester": "Semester I", "action": "unverify"},
+        )
+        with sac.app.app_context():
+            pub = sac.SyllabusPublication.query.filter_by(
+                pattern_id=pattern_id, faculty="B.Sc.", specialisation="Botany",
+                class_name="FYBSc", semester="Semester I",
+            ).first()
+            self.assertFalse(pub.is_published)
+            self.assertIsNone(sac.syllabus_offering("B.Sc.", "FYBSc", "Semester I", "2024-25", "Botany"))
+
+    def test_existing_bcs_bca_ba_bcom_workflows_still_work(self):
+        self.admin_client.post("/admin/syllabus", data={"name": "Multi Faculty NEP", "effective_from": "2024"})
+        with sac.app.app_context():
+            pattern_id = sac.SyllabusPattern.query.one().id
+
+        csv_data = (
+            "Faculty,Class,Semester,Category,Subject Name,Course Code,Credits,Type,Elective Group,Choose Count,Option\n"
+            "BCS,FYBCS,Semester I,Major,CS Paper,CS-101,2,Compulsory,,,\n"
+            "BCA,FYBCA,Semester I,Major,BCA Paper,BCA-101,2,Compulsory,,,\n"
+            "B.A.,FYBA,Semester I,Major,BA Paper,BA-101,2,Compulsory,,,\n"
+            "B.Com.,FYBCom,Semester I,Major,BCom Paper,COM-101,2,Compulsory,,,\n"
+        )
+        imp = self.admin_client.post(
+            f"/admin/syllabus/{pattern_id}/import",
+            data={"file": (io.BytesIO(csv_data.encode("utf-8")), "multi.csv")},
+            content_type="multipart/form-data", follow_redirects=True,
+        )
+        self.assertIn("4 added", imp.get_data(as_text=True))
+
+        for fac, cls_name in (
+            ("BCS / B.Sc. Computer Science", "FYBCS"),
+            ("BCA", "FYBCA"),
+            ("B.A.", "FYBA"),
+            ("B.Com.", "FYBCom"),
+        ):
+            self.admin_client.post(
+                f"/admin/syllabus/{pattern_id}/verify",
+                data={"faculty": fac, "class_name": cls_name, "semester": "Semester I", "action": "verify"},
+            )
+        self.admin_client.post(f"/admin/syllabus/{pattern_id}/status", data={"action": "publish"})
+
+        with sac.app.app_context():
+            student = sac.db.session.get(sac.Student, self.student_profile_id)
+            for (fac, cls_name, expected_code, year) in (
+                ("BCS / B.Sc. Computer Science", "FYBCS", "CS-101", "2024-25"),
+                ("BCA", "FYBCA", "BCA-101", "2025-26"),
+                ("B.A.", "FYBA", "BA-101", "2027-28"),
+                ("B.Com.", "FYBCom", "COM-101", "2028-29"),
+            ):
+                offering = sac.syllabus_offering(fac, cls_name, "Semester I", year)
+                self.assertIsNotNone(offering, fac)
+                self.assertEqual([s.course_code for s in offering["compulsory"]], [expected_code])
+                card = sac.SACRecord(
+                    student_id=student.id, faculty=fac, class_name=cls_name,
+                    academic_year=year, semester="Semester I",
+                    status="Draft",
+                    **{key: value for key, value in self.valid_academic_values().items()},
+                )
+                sac.db.session.add(card)
+                sac.db.session.flush()
+                self.assertTrue(sac.fill_card_subjects(card))
+                sac.db.session.commit()
+                self.assertEqual([s.course_code for s in card.subjects], [expected_code])
+
+
+class StandardClassTeacherSystemTests(WorkflowFixture, unittest.TestCase):
+    """Covers all 10 class-wise teacher login, scoping, submitted-SAC, and security tests."""
+
+    def setUp(self):
+        super().setUp()
+        with sac.app.app_context():
+            for name in ("Botany", "Chemistry"):
+                sac.BScSpecialisation.query.filter_by(name=name).first().is_enabled = True
+            self.admin = sac.User(
+                username="super-admin", role="admin",
+                password_hash=sac.generate_password_hash("Admin-Secure-2026!"),
+                assigned_faculty="*", assigned_class_name="*",
+            )
+            sac.db.session.add(self.admin)
+            sac.db.session.commit()
+
+            self.records = {}
+            self.students = {}
+            self._add_student("FYBCS", "BCS / B.Sc. Computer Science", "PRN-FYBCS-SUB", status="Submitted")
+            self._add_student("SYBCS", "BCS / B.Sc. Computer Science", "PRN-SYBCS-SUB", status="Submitted")
+            self._add_student("TYBCS", "BCS / B.Sc. Computer Science", "PRN-TYBCS-SUB", status="Submitted")
+            self._add_student("TYBCS", "BCS / B.Sc. Computer Science", "PRN-TYBCS-DRF", status="Draft")
+            self._add_student("TYBCS", "BCS / B.Sc. Computer Science", "PRN-TYBCS-NON", status=None)
+            self._add_student("FYBCA", "BCA", "PRN-FYBCA-SUB", status="Submitted")
+            self._add_student("TYBSc", "B.Sc.", "PRN-TYBSC-BOT", status="Submitted", specialisation="Botany")
+            self._add_student("TYBSc", "B.Sc.", "PRN-TYBSC-CHE", status="Submitted", specialisation="Chemistry")
+
+    def _add_student(self, class_name, faculty, prn, status="Submitted", specialisation=None):
+        slug = prn.lower().replace("-", "")
+        user = sac.User(
+            username=f"st-{slug}", email=f"{slug}@example.edu", role="student",
+            password_hash=sac.generate_password_hash("student-password"),
+        )
+        user.student = sac.Student(
+            name=f"Student {prn}", faculty=faculty, class_name=class_name,
+            specialisation=specialisation, prn=prn, roll_no="1",
+            devanagari_name="विद्यार्थी", mother_name="आई", father_name="वडील",
+            mobile="9876543210", parent_mobile="9876543211", address="Baramati",
+        )
+        sac.db.session.add(user)
+        sac.db.session.flush()
+        record_id = None
+        if status is not None:
+            record = sac.SACRecord(
+                student_id=user.student.id, academic_year="2026-27",
+                semester=sac.class_semesters(class_name)[0], status=status,
+                faculty=faculty, class_name=class_name, specialisation=specialisation,
+                submitted_at=(sac.datetime.now(sac.timezone.utc) if status != "Draft" else None),
+                **self.valid_academic_values(),
+            )
+            sac.db.session.add(record)
+            sac.db.session.flush()
+            record_id = record.id
+        sac.db.session.commit()
+        self.students[prn] = user.student.id
+        self.records[prn] = record_id
+
+    def _login_and_change_password(self, username, initial_password, new_password="Teacher-New-Password-2026!"):
+        client = sac.app.test_client()
+        resp = client.post("/teacher/login", data={"username": username, "password": initial_password})
+        self.assertEqual(resp.status_code, 302, username)
+        dash = client.get("/teacher/dashboard")
+        self.assertEqual(dash.status_code, 302)
+        self.assertIn("/admin/change-password", dash.location)
+        changed = client.post("/admin/change-password", data={
+            "current_password": initial_password,
+            "new_password": new_password,
+            "confirm_password": new_password,
+        })
+        self.assertEqual(changed.status_code, 302)
+        return client
+
+    def test_standard_teacher_provisioning_hashing_and_all_10_scenarios(self):
+        # CLI provisions all 22 standard lowercase class logins without printing passwords.
+        result = sac.app.test_cli_runner().invoke(args=["provision-standard-teachers"])
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("Created 22 standard class teacher login(s)", result.output)
+        self.assertNotIn("@123", result.output)  # passwords never printed!
+
+        expected_usernames = {
+            "fybcs", "sybcs", "tybcs", "fourthyearbcs",
+            "fybca", "sybca", "tybca",
+            "fybsc", "sybsc", "tybsc",
+            "fyba", "syba", "tyba",
+            "fybcom", "sybcom", "tybcom",
+            "fybvoc", "sybvoc", "tybvoc",
+            "fyhomescience", "syhomescience", "tyhomescience",
+        }
+        with sac.app.app_context():
+            for username in expected_usernames:
+                acc = sac.User.query.filter_by(username=username).one()
+                self.assertEqual(acc.role, "teacher")
+                self.assertTrue(acc.must_change_password)
+                self.assertTrue(acc.is_active)
+                self.assertTrue(acc.password_hash.startswith(("scrypt:", "pbkdf2:")))
+                self.assertTrue(sac.check_password_hash(acc.password_hash, f"{username}@123"))
+
+        # Test 7: Incorrect password rejected
+        bad = sac.app.test_client().post("/teacher/login", data={"username": "tybcs", "password": "wrong"})
+        self.assertEqual(bad.status_code, 200)
+        self.assertIn(b"Invalid teacher username or password.", bad.data)
+
+        # Test 1 & Test 8: tybcs logs in with tybcs@123, forced to change password, sees ONLY submitted TYBCS
+        tybcs = self._login_and_change_password("tybcs", "tybcs@123")
+        # Re-running provisioning NEVER overwrites tybcs's changed password and reports conflicts
+        rerun = sac.app.test_cli_runner().invoke(args=["provision-standard-teachers"])
+        self.assertIn("Created 0", rerun.output)
+        self.assertIn("Skipped 22 existing username(s)", rerun.output)
+        with sac.app.app_context():
+            self.assertTrue(sac.check_password_hash(
+                sac.User.query.filter_by(username="tybcs").one().password_hash,
+                "Teacher-New-Password-2026!",
+            ))
+
+        tybcs_page = tybcs.get("/teacher/dashboard").get_data(as_text=True)
+        self.assertIn("PRN-TYBCS-SUB", tybcs_page)
+        for hidden in ("PRN-TYBCS-DRF", "PRN-TYBCS-NON", "PRN-FYBCS-SUB", "PRN-SYBCS-SUB", "PRN-FYBCA-SUB", "PRN-TYBSC-BOT"):
+            self.assertNotIn(hidden, tybcs_page)
+        # Even manual URL params ?status=all / ?status=draft / ?status=none cannot reveal Draft or No-SAC students!
+        for qs in ("?status=all", "?status=draft", "?status=none", "?faculty=BCA&class_name=FYBCA"):
+            forced = tybcs.get(f"/teacher/dashboard{qs}").get_data(as_text=True)
+            self.assertNotIn("PRN-TYBCS-DRF", forced)
+            self.assertNotIn("PRN-TYBCS-NON", forced)
+            self.assertNotIn("PRN-FYBCA-SUB", forced)
+        # /admin/students for a scoped teacher also hides Draft / No-SAC students.
+        tybcs_students = tybcs.get("/admin/students").get_data(as_text=True)
+        self.assertIn("Student PRN-TYBCS-SUB", tybcs_students)
+        self.assertNotIn("Student PRN-TYBCS-DRF", tybcs_students)
+        self.assertNotIn("Student PRN-TYBCS-NON", tybcs_students)
+
+        # Test 2: fybcs sees ONLY submitted FYBCS
+        fybcs = self._login_and_change_password("fybcs", "fybcs@123")
+        fybcs_page = fybcs.get("/teacher/dashboard").get_data(as_text=True)
+        self.assertIn("PRN-FYBCS-SUB", fybcs_page)
+        self.assertNotIn("PRN-TYBCS-SUB", fybcs_page)
+
+        # Test 4: fybca sees ONLY submitted FYBCA
+        fybca = self._login_and_change_password("fybca", "fybca@123")
+        fybca_page = fybca.get("/teacher/dashboard").get_data(as_text=True)
+        self.assertIn("PRN-FYBCA-SUB", fybca_page)
+        self.assertNotIn("PRN-TYBCS-SUB", fybca_page)
+
+        # Test 3: tybsc (unscoped) sees both Botany & Chemistry; Botany-scoped teacher sees ONLY Botany!
+        tybsc = self._login_and_change_password("tybsc", "tybsc@123")
+        tybsc_page = tybsc.get("/teacher/dashboard").get_data(as_text=True)
+        self.assertIn("PRN-TYBSC-BOT", tybsc_page)
+        self.assertIn("PRN-TYBSC-CHE", tybsc_page)
+        self.assertNotIn("PRN-TYBCS-SUB", tybsc_page)
+
+        # Test 5: IDOR — tybcs cannot access FYBCS/FYBCA/TYBSc student profiles or SAC cards via URL
+        for other_prn in ("PRN-FYBCS-SUB", "PRN-FYBCA-SUB", "PRN-TYBSC-BOT"):
+            self.assertEqual(tybcs.get(f"/admin/students/{self.students[other_prn]}").status_code, 404)
+            self.assertEqual(tybcs.get(f"/admin/applications/{self.records[other_prn]}").status_code, 404)
+            self.assertEqual(tybcs.post(f"/teacher/sac/{self.records[other_prn]}/approve").status_code, 404)
+
+        # Test 6: Teacher cannot access Admin routes
+        for admin_path in ("/admin", "/admin/teachers", "/admin/syllabus"):
+            self.assertEqual(tybcs.get(admin_path).status_code, 403, admin_path)
+
+        # Test 9: Logout clears session; dashboard access redirects to login
+        tybcs.get("/logout")
+        after_logout = tybcs.get("/teacher/dashboard")
+        self.assertEqual(after_logout.status_code, 302)
+        self.assertIn("/login", after_logout.location)
+
+        # Test 10: Admin creates a B.Sc. Botany-scoped teacher and sees ALL classes & students (incl. Draft/No-SAC)
+        admin_client = sac.app.test_client()
+        self.assertEqual(
+            admin_client.post("/admin/login", data={"username": "super-admin", "password": "Admin-Secure-2026!"}).status_code,
+            302,
+        )
+        admin_students_page = admin_client.get("/admin/students").get_data(as_text=True)
+        for prn in ("PRN-FYBCS-SUB", "PRN-TYBCS-SUB", "PRN-TYBCS-DRF", "PRN-TYBCS-NON", "PRN-FYBCA-SUB", "PRN-TYBSC-BOT", "PRN-TYBSC-CHE"):
+            self.assertIn(f"Student {prn}", admin_students_page)
+
+        created_bot = admin_client.post("/admin/teachers", data={
+            "action": "create_teacher",
+            "new_username": "tybsc.botany",
+            "class_name": "TYBSc",
+            "specialisation": "Botany",
+            "new_password": "Botany-Teacher-2026!",
+            "confirm_new_password": "Botany-Teacher-2026!",
+        }, follow_redirects=True)
+        self.assertIn("tybsc.botany", created_bot.get_data(as_text=True))
+        self.assertNotIn("Botany-Teacher-2026!", created_bot.get_data(as_text=True))
+
+        bot_client = sac.app.test_client()
+        self.assertEqual(
+            bot_client.post("/teacher/login", data={"username": "tybsc.botany", "password": "Botany-Teacher-2026!"}).status_code,
+            302,
+        )
+        bot_page = bot_client.get("/teacher/dashboard").get_data(as_text=True)
+        self.assertIn("PRN-TYBSC-BOT", bot_page)
+        self.assertNotIn("PRN-TYBSC-CHE", bot_page)
+        self.assertEqual(bot_client.get(f"/admin/students/{self.students['PRN-TYBSC-CHE']}").status_code, 404)
+        self.assertEqual(bot_client.get(f"/admin/applications/{self.records['PRN-TYBSC-CHE']}").status_code, 404)
 
 
 if __name__ == "__main__":

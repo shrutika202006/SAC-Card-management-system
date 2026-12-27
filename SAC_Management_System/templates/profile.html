@@ -22,6 +22,15 @@
             </select>
             {% if field_errors.get('faculty') %}<small class="field-error">{{ field_errors.faculty }}</small>{% endif %}
         </label>
+        <label for="specialisation" data-bsc-specialisation-row> B.Sc. specialisation
+            <select id="specialisation" name="specialisation" data-current-specialisation="{{ form_values.get('specialisation', student.specialisation or '') }}" data-has-enabled="{{ 'true' if bsc_specialisations else 'false' }}">
+                <option value="">Choose specialisation</option>
+                {% for name in bsc_specialisations %}<option value="{{ name }}" {{ 'selected' if form_values.get('specialisation', student.specialisation or '') == name else '' }}>{{ name }}</option>{% endfor %}
+                {% if student.specialisation and student.specialisation not in bsc_specialisations %}<option value="{{ student.specialisation }}" selected>{{ student.specialisation }} (currently unavailable)</option>{% endif %}
+            </select>
+            {% if not bsc_specialisations %}<small class="muted">The college has not enabled a B.Sc. specialisation yet.</small>{% endif %}
+            {% if field_errors.get('specialisation') %}<small class="field-error">{{ field_errors.specialisation }}</small>{% endif %}
+        </label>
         <label for="class_name">Class / Academic Year *
             <select id="class_name" name="class_name" data-current-class="{{ form_values.get('class_name', student.class_name or '') }}" required>
                 <option value="">Choose faculty first</option>
@@ -57,11 +66,13 @@
         <label for="{{ field }}">{{ label }}{% if required %} *{% endif %}
             <input id="{{ field }}" name="{{ field }}"
                 value="{{ form_values.get(field, student|attr(field) or '') }}"
+                {% if field in ['devanagari_name', 'mother_name', 'father_name'] %}data-marathi-translit="true"{% endif %}
                 {% if field == 'aadhaar_number' %}type="text" inputmode="numeric" pattern="[0-9]{12}" maxlength="12" autocomplete="off" title="Enter exactly 12 digits (0-9), with no spaces."{% endif %}
                 {% if required %}required data-required-message="कृपया सर्व आवश्यक माहिती भरा."{% endif %}
-                {% if field_errors.get(field) %}class="field-invalid" aria-invalid="true" aria-describedby="{{ field }}-error"{% elif field == 'aadhaar_number' %}aria-describedby="aadhaar_number-help"{% endif %}>
+                {% if field_errors.get(field) %}class="field-invalid" aria-invalid="true" aria-describedby="{{ field }}-error"{% elif field == 'aadhaar_number' %}aria-describedby="aadhaar_number-help"{% elif field in ['devanagari_name', 'mother_name', 'father_name'] %}aria-describedby="{{ field }}-marathi-help"{% endif %}>
             {% if field_errors.get(field) %}<small id="{{ field }}-error" class="field-error" role="alert">{{ field_errors[field] }}</small>{% endif %}
             {% if field == 'aadhaar_number' %}<small id="aadhaar_number-help" class="muted">Enter exactly 12 digits; spaces are not allowed.</small>{% endif %}
+            {% if field in ['devanagari_name', 'mother_name', 'father_name'] %}<small id="{{ field }}-marathi-help" class="muted">English मध्ये नाव टाइप करा; ते मराठीत दिसेल.</small>{% endif %}
         </label>
         {% endfor %}
         <label class="span-2" for="address">Permanent address *

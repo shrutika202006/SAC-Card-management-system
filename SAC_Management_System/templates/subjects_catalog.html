@@ -7,7 +7,7 @@
         <div>
             <span class="eyebrow">{{ record.academic_year }} · {{ record.semester|sem_label }}</span>
             <h2>Subjects Offered</h2>
-            <p>{{ record.student.class_name }} · {{ record.student.faculty }} — as per the official SPPU syllabus ({{ offering.pattern.name }}).</p>
+            <p>{{ record.class_name or record.student.class_name }} · {{ record.faculty or record.student.faculty }}{% if record.specialisation %} · {{ record.specialisation }}{% endif %} — as per the official SPPU syllabus ({{ offering.pattern.name }}).</p>
         </div>
     </div>
 

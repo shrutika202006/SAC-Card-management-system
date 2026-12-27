@@ -6,16 +6,16 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#10264A">
 <title>{% block title %}SAC Management System{% endblock %}</title>
-{% set page_description %}{% block description %}Online Student Academic Card (SAC) portal of Sharadabai Pawar Mahila Arts, Commerce and Science College, Shardanagar, Baramati. Students fill their semester SAC card, class teachers verify it, and the approved card downloads as a PDF.{% endblock %}{% endset %}
+{% set page_description %}{% block description %}Online Student Academic Card (SAC) portal of {{ college_name }}, Shardanagar, Baramati. Students fill their semester SAC card, class teachers verify it, and the approved card downloads as a PDF.{% endblock %}{% endset %}
 <meta name="description" content="{{ page_description|trim }}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="SAC Management System">
 <meta property="og:title" content="Student Academic Card Portal | {{ college_name }}">
 <meta property="og:description" content="{{ page_description|trim }}">
 <meta property="og:url" content="{{ request.url_root.rstrip('/') }}{{ request.path }}">
-<meta property="og:image" content="{{ url_for('static', filename='images/og-image.jpg', _external=True) }}">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
+<meta property="og:image" content="{{ url_for('static', filename='images/og-image-corrected.png', _external=True) }}">
+<meta property="og:image:width" content="1731">
+<meta property="og:image:height" content="909">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/png" sizes="48x48" href="{{ url_for('static', filename='images/favicon-48.png') }}">
 <link rel="apple-touch-icon" href="{{ url_for('static', filename='images/apple-touch-icon.png') }}">

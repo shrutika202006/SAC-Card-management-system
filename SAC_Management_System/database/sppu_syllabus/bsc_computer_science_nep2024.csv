@@ -48,3 +48,33 @@ BCS,SYBCS,Semester IV,Skill Enhancement (SEC),Computer Networks,SEC-251-CS-P,2,O
 BCS,SYBCS,Semester IV,Skill Enhancement (SEC),Statistical Analysis using R Software,SEC-252-CS-P,2,Optional,Skill Enhancement Course,1,
 BCS,SYBCS,Semester IV,Ability Enhancement (AEC),Ability Enhancement Course - from University Basket,AEC251,2,Compulsory,,,
 BCS,SYBCS,Semester IV,Co-curricular (CC),Co-curricular Course - from University Basket,CC-251-T,2,Compulsory,,,
+BCS,TYBCS,Semester V,Major Core,Core Java,CS-301-MJ-T,2,Compulsory,,,
+BCS,TYBCS,Semester V,Major Core,Operating Systems,CS-302-MJ-T,2,Compulsory,,,
+BCS,TYBCS,Semester V,Major Core,Web Technology-I,CS-303-MJ-T,2,Compulsory,,,
+BCS,TYBCS,Semester V,Major Core,Theory of Computer Science,CS-304-MJ-T,2,Compulsory,,,
+BCS,TYBCS,Semester V,Major Core Practical,Lab Course based on CS-302-MJ-T,CS-305-MJ-P,2,Compulsory,,,
+BCS,TYBCS,Semester V,Major Core Practical,Lab Course based on CS-301-MJ-T & CS-303-MJ-T,CS-306-MJ-P,2,Compulsory,,,
+BCS,TYBCS,Semester V,Major Elective,Data Science And Analytics,CS-307-MJ-T,2,Optional,Major Elective,1,Data Science And Analytics
+BCS,TYBCS,Semester V,Major Elective,Lab Course based on CS-307-MJ-T,CS-308-MJ-P,2,Optional,Major Elective,1,Data Science And Analytics
+BCS,TYBCS,Semester V,Major Elective,Database Technologies,CS-309-MJ-T,2,Optional,Major Elective,1,Database Technologies
+BCS,TYBCS,Semester V,Major Elective,Lab Course on CS-309-MJ-T,CS-3010-MJ-P,2,Optional,Major Elective,1,Database Technologies
+BCS,TYBCS,Semester V,Major Elective,Embedded Systems,CS-3011-MJ-T,2,Optional,Major Elective,1,Embedded Systems
+BCS,TYBCS,Semester V,Major Elective,Lab Course on CS-3011-MJ-T,CS-3012-MJ-P,2,Optional,Major Elective,1,Embedded Systems
+BCS,TYBCS,Semester V,Vocational Skill (VSC),Foundation of Artificial Intelligence and Machine Learning,CS-321-VSC-P,2,Compulsory,,,
+BCS,TYBCS,Semester V,Field Project (FP),Project,CS-331-FP,2,Compulsory,,,
+BCS,TYBCS,Semester V,Minor,Mathematics (Minor) - Theory,CS-341-MN-T,2,Optional,Minor Subject,1,Mathematics
+BCS,TYBCS,Semester V,Minor,Electronics (Minor) - Theory,CS-341-MN-T,2,Optional,Minor Subject,1,Electronics
+BCS,TYBCS,Semester VI,Major Core,Advanced Java,CS-351-MJ-T,2,Compulsory,,,
+BCS,TYBCS,Semester VI,Major Core,Design Framework,CS-352-MJ-T,2,Compulsory,,,
+BCS,TYBCS,Semester VI,Major Core,Web Technology-II,CS-353-MJ-T,2,Compulsory,,,
+BCS,TYBCS,Semester VI,Major Core,Compiler Construction,CS-354-MJ-T,2,Compulsory,,,
+BCS,TYBCS,Semester VI,Major Core Practical,Lab Course based on CS-352-MJ-T,CS-355-MJ-P,2,Compulsory,,,
+BCS,TYBCS,Semester VI,Major Core Practical,Lab Course based on CS-351-MJ-T & CS-353-MJ-T,CS-356-MJ-P,2,Compulsory,,,
+BCS,TYBCS,Semester VI,Major Elective,Android Programming,CS-357-MJ-T,2,Optional,Major Elective,1,Android Programming
+BCS,TYBCS,Semester VI,Major Elective,Lab Course based on CS-357-MJ-T,CS-358-MJ-P,2,Optional,Major Elective,1,Android Programming
+BCS,TYBCS,Semester VI,Major Elective,Software Testing Tools,CS-359-MJ-T,2,Optional,Major Elective,1,Software Testing Tools
+BCS,TYBCS,Semester VI,Major Elective,Lab Course based on CS-359-MJ-T,CS-3510-MJ-P,2,Optional,Major Elective,1,Software Testing Tools
+BCS,TYBCS,Semester VI,Major Elective,Internet of Things,CS-3511-MJ-T,2,Optional,Major Elective,1,Internet of Things
+BCS,TYBCS,Semester VI,Major Elective,Lab Course based on CS-3511-MJ-T,CS-3512-MJ-P,2,Optional,Major Elective,1,Internet of Things
+BCS,TYBCS,Semester VI,Vocational Skill (VSC),Agile Processes,CS-371-VSC-P,2,Compulsory,,,
+BCS,TYBCS,Semester VI,On Job Training (OJT),OJT,CS-381-OJT,4,Compulsory,,,

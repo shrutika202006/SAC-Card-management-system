@@ -12,6 +12,14 @@
                 {% endfor %}
             </select>
         </label>
+        <label for="specialisation" data-bsc-specialisation-row>B.Sc. specialisation
+            <select id="specialisation" name="specialisation" data-current-specialisation="{{ form_values.get('specialisation', logged_user.student.specialisation or '') }}" data-has-enabled="{{ 'true' if bsc_specialisations else 'false' }}">
+                <option value="">Choose specialisation</option>
+                {% for name in bsc_specialisations %}<option value="{{ name }}" {{ 'selected' if form_values.get('specialisation', logged_user.student.specialisation or '') == name else '' }}>{{ name }}</option>{% endfor %}
+            </select>
+            {% if not bsc_specialisations %}<small class="muted">The college has not enabled a B.Sc. specialisation yet.</small>{% endif %}
+            {% if field_errors.get('specialisation') %}<small class="field-error" role="alert">{{ field_errors.specialisation }}</small>{% endif %}
+        </label>
         <label for="class_name">Class / Academic Year *
             <select id="class_name" name="class_name" data-current-class="{{ form_values.get('class_name', logged_user.student.class_name) }}" required>
                 <option value="">Choose class</option>

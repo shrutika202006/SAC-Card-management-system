@@ -38,7 +38,7 @@
                     <span class="coverage-class">{{ row.class_name }}<small>{{ row.faculty }}</small></span>
                     {% for cell in row.cells %}
                     <a class="coverage-cell cov-{{ cell.state }}{% if row.class_name == class_name and cell.semester == semester %} is-selected{% endif %}"
-                        href="{{ url_for('admin_syllabus_pattern', pattern_id=pattern.id, faculty=row.faculty, class_name=row.class_name, semester=cell.semester) }}"
+                        href="{{ url_for('admin_syllabus_pattern', pattern_id=pattern.id, faculty=row.faculty, class_name=row.class_name, semester=cell.semester, specialisation=(specialisation if row.faculty == 'B.Sc.' and specialisation else none)) }}"
                         title="{{ row.class_name }} {{ cell.semester }}: {{ cell.verified }}/{{ cell.total }} verified">
                         {{ cell.semester.split()[-1] }}<small>{{ cell.verified }}/{{ cell.total }}</small>
                     </a>
@@ -51,15 +51,25 @@
         <section class="card admin-card">
             <div class="section-heading">
                 <div>
-                    <h3>{{ class_name }} · {{ semester }}</h3>
-                    <p class="muted ws-panel-sub">{{ faculty }} · {{ subjects|length }} subject(s){% if unverified %} · <strong class="text-warn">{{ unverified }} unverified</strong>{% endif %}</p>
+                    <h3>{{ class_name }}{% if specialisation %} · {{ specialisation }}{% endif %} · {{ semester }}</h3>
+                    <p class="muted ws-panel-sub">{{ faculty }} · {{ subjects|length }} subject(s){% if unverified %} · <strong class="text-warn">{{ unverified }} unverified</strong>{% endif %}{% if faculty == 'B.Sc.' %} · <span class="badge {{ 'status-approved' if publication and publication.is_published else 'status-draft' }}">{{ 'Published' if publication and publication.is_published else 'Unpublished' }}</span>{% endif %}</p>
                 </div>
                 <div class="list-tools">
                     {% for option in semester_options %}
-                    <a class="tool-btn{% if option == semester %} is-active{% endif %}" href="{{ url_for('admin_syllabus_pattern', pattern_id=pattern.id, faculty=faculty, class_name=class_name, semester=option) }}">{{ option }}</a>
+                    <a class="tool-btn{% if option == semester %} is-active{% endif %}" href="{{ url_for('admin_syllabus_pattern', pattern_id=pattern.id, faculty=faculty, class_name=class_name, semester=option, specialisation=(specialisation if faculty == 'B.Sc.' else none)) }}">{{ option }}</a>
                     {% endfor %}
                 </div>
             </div>
+            {% if faculty == 'B.Sc.' and bsc_specialisations %}
+            <div class="list-tools" style="margin-bottom: 12px; flex-wrap: wrap;">
+                {% for spec in bsc_specialisations %}
+                <a class="tool-btn{% if spec.name == specialisation %} is-active{% endif %}"
+                    href="{{ url_for('admin_syllabus_pattern', pattern_id=pattern.id, faculty=faculty, class_name=class_name, semester=semester, specialisation=spec.name) }}">
+                    {{ spec.name }}{% if not spec.is_enabled %} (off){% endif %}
+                </a>
+                {% endfor %}
+            </div>
+            {% endif %}
 
             {% if subjects %}
             <div class="table-wrap">
@@ -82,6 +92,7 @@
                                     <input type="hidden" name="faculty" value="{{ faculty }}">
                                     <input type="hidden" name="class_name" value="{{ class_name }}">
                                     <input type="hidden" name="semester" value="{{ semester }}">
+                                    <input type="hidden" name="specialisation" value="{{ specialisation or '' }}">
                                     <input name="course_code" value="{{ subject.course_code }}" placeholder="Course code" aria-label="Course code">
                                     <input name="name" value="{{ subject.name }}" required aria-label="Subject name">
                                     <select name="category" aria-label="Category">
@@ -116,6 +127,7 @@
                     <input type="hidden" name="faculty" value="{{ faculty }}">
                     <input type="hidden" name="class_name" value="{{ class_name }}">
                     <input type="hidden" name="semester" value="{{ semester }}">
+                    <input type="hidden" name="specialisation" value="{{ specialisation or '' }}">
                     <input type="hidden" name="group_key" value="{{ group_key }}">
                     <strong>{{ group_key }}</strong>
                     <label>Title shown to students <input name="title" value="{{ rule.title if rule and rule.title else group_key }}"></label>
@@ -133,14 +145,30 @@
                 <input type="hidden" name="faculty" value="{{ faculty }}">
                 <input type="hidden" name="class_name" value="{{ class_name }}">
                 <input type="hidden" name="semester" value="{{ semester }}">
+                <input type="hidden" name="specialisation" value="{{ specialisation or '' }}">
                 {% if unverified %}
                 <span>{{ icon('info', 18) }} Compare every row with the official SPPU PDF, then verify. Students cannot see unverified subjects.</span>
-                <button class="btn" name="action" value="verify">{{ icon('check', 18) }} Verify {{ class_name }} {{ semester }}</button>
+                <button class="btn" name="action" value="verify">{{ icon('check', 18) }} Verify {{ class_name }}{% if specialisation %} ({{ specialisation }}){% endif %} {{ semester }}</button>
                 {% else %}
                 <span class="text-ok">{{ icon('check', 18) }} All subjects in this semester are verified.</span>
                 <button class="tool-btn" name="action" value="unverify">Mark as pending again</button>
                 {% endif %}
             </form>
+            {% if faculty == 'B.Sc.' and specialisation %}
+            <form method="post" action="{{ url_for('admin_syllabus_publication', pattern_id=pattern.id) }}" class="verify-bar">{{ csrf_field() }}
+                <input type="hidden" name="faculty" value="{{ faculty }}">
+                <input type="hidden" name="class_name" value="{{ class_name }}">
+                <input type="hidden" name="semester" value="{{ semester }}">
+                <input type="hidden" name="specialisation" value="{{ specialisation }}">
+                {% if publication and publication.is_published %}
+                <span class="text-ok">{{ icon('check', 18) }} Published for {{ class_name }} ({{ specialisation }}) {{ semester }} students.</span>
+                <button class="tool-btn" name="action" value="unpublish">Unpublish semester</button>
+                {% else %}
+                <span>{{ icon('info', 18) }} B.Sc. syllabi are published per specialisation and semester (pattern must also be Published).</span>
+                <button class="btn" name="action" value="publish" {% if unverified %}disabled{% endif %}>{{ icon('check', 18) }} Publish {{ specialisation }} {{ semester }}</button>
+                {% endif %}
+            </form>
+            {% endif %}
             {% else %}
             <div class="empty-state">
                 <span class="empty-icon">{{ icon('book', 26) }}</span>
@@ -157,6 +185,7 @@
                     <input type="hidden" name="faculty" value="{{ faculty }}">
                     <input type="hidden" name="class_name" value="{{ class_name }}">
                     <input type="hidden" name="semester" value="{{ semester }}">
+                    <input type="hidden" name="specialisation" value="{{ specialisation or '' }}">
                     <label>Course code<input name="course_code" placeholder="As printed in SPPU syllabus"></label>
                     <label>Credits<input name="credits" inputmode="decimal" placeholder="e.g. 2"></label>
                     <label class="span-2">Subject name<input name="name" required></label>
@@ -176,8 +205,12 @@
             <section class="card ws-panel">
                 <div class="ws-panel-head"><h3>Import official syllabus</h3></div>
                 <form method="post" enctype="multipart/form-data" action="{{ url_for('admin_syllabus_import', pattern_id=pattern.id) }}" class="stack-form import-box">{{ csrf_field() }}
+                    <input type="hidden" name="faculty" value="{{ faculty }}">
+                    <input type="hidden" name="class_name" value="{{ class_name }}">
+                    <input type="hidden" name="semester" value="{{ semester }}">
+                    <input type="hidden" name="specialisation" value="{{ specialisation or '' }}">
                     <strong>{{ icon('file', 17) }} Excel / CSV (all classes at once)</strong>
-                    <span class="muted">Columns: {{ import_columns|join(', ') }}. <a href="{{ url_for('syllabus_template') }}">Download template</a></span>
+                    <span class="muted">Columns: {{ import_columns|join(', ') }} (optional: Specialisation{% if faculty == 'B.Sc.' and specialisation %}; defaults to {{ specialisation }}{% endif %}). <a href="{{ url_for('syllabus_template') }}">Download template</a></span>
                     <input type="file" name="file" accept=".xlsx,.csv" required>
                     <button class="tool-btn">Import file</button>
                 </form>
@@ -185,7 +218,8 @@
                     <input type="hidden" name="faculty" value="{{ faculty }}">
                     <input type="hidden" name="class_name" value="{{ class_name }}">
                     <input type="hidden" name="semester" value="{{ semester }}">
-                    <strong>{{ icon('book', 17) }} SPPU syllabus PDF → {{ class_name }} {{ semester }}</strong>
+                    <input type="hidden" name="specialisation" value="{{ specialisation or '' }}">
+                    <strong>{{ icon('book', 17) }} SPPU syllabus PDF → {{ class_name }}{% if specialisation %} ({{ specialisation }}){% endif %} {{ semester }}</strong>
                     <span class="muted">Reads rows with a course code, subject name and credits as drafts. Always check them against the PDF before verifying.</span>
                     <input type="file" name="file" accept="application/pdf,.pdf" required>
                     <button class="tool-btn">Read PDF</button>
@@ -208,6 +242,29 @@
                 </form>
             </section>
         </div>
+
+        {% if import_logs %}
+        <section class="card admin-card">
+            <div class="ws-panel-head"><h3>Recent Imports</h3><span class="muted">Latest {{ import_logs|length }}</span></div>
+            <div class="table-wrap">
+                <table class="admin-table compact-table">
+                    <thead><tr><th>When</th><th>File</th><th>Scope</th><th>Added</th><th>Updated</th><th>Skipped</th></tr></thead>
+                    <tbody>
+                    {% for log in import_logs %}
+                    <tr>
+                        <td>{{ log.imported_at.strftime('%d-%m-%Y %H:%M') if log.imported_at else '—' }}</td>
+                        <td>{{ log.filename }}</td>
+                        <td>{{ log.faculty or 'All' }}{% if log.specialisation %} · {{ log.specialisation }}{% endif %}</td>
+                        <td>{{ log.added }}</td>
+                        <td>{{ log.updated }}</td>
+                        <td>{{ log.skipped }}</td>
+                    </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+        {% endif %}
     </div>
 </div>
 {% endblock %}

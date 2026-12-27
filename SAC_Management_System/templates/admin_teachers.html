@@ -12,11 +12,18 @@
                 <p class="ws-sub">One login per faculty and year. Each class teacher sees only the students of that class.</p>
             </div>
             <div class="ws-actions">
+            {% if standard_missing %}
+            <form method="post" data-confirm="Create {{ standard_missing|length }} standard lowercase class teacher login(s)? Existing accounts are never overwritten.">
+                {{ csrf_field() }}
+                <input type="hidden" name="action" value="create_standard_missing">
+                <button class="btn" type="submit">{{ icon('plus', 18) }} Create {{ standard_missing|length }} standard login(s)</button>
+            </form>
+            {% endif %}
             {% if missing %}
             <form method="post">
                 {{ csrf_field() }}
                 <input type="hidden" name="action" value="create_missing">
-                <button class="btn" type="submit">{{ icon('plus', 18) }} Create {{ missing|length }} missing login(s)</button>
+                <button class="tool-btn tool-lg" type="submit">{{ icon('plus', 18) }} Create {{ missing|length }} missing login(s)</button>
             </form>
             {% endif %}
             {% if can_reset_all %}
@@ -29,7 +36,6 @@
             </div>
         </header>
 
-        {% if can_reset_all %}
         {% if can_reset_all %}
         <section class="card admin-card">
             <div class="ws-panel-head">
@@ -53,6 +59,12 @@
                         {% endfor %}
                     </select>
                 </label>
+                <label>B.Sc. Specialisation <span class="muted">(optional, B.Sc. only)</span>
+                    <select name="specialisation">
+                        <option value="">All specialisations</option>
+                        {% for spec in bsc_specialisations %}<option value="{{ spec.name }}">{{ spec.name }}</option>{% endfor %}
+                    </select>
+                </label>
                 <label>Password
                     <input type="password" name="new_password" required minlength="8" autocomplete="new-password">
                 </label>
@@ -62,7 +74,6 @@
                 <div class="actions"><button class="btn" type="submit">{{ icon('plus', 18) }} Create teacher</button></div>
             </form>
         </section>
-        {% endif %}
 
         <section class="card admin-card">
             <div class="ws-panel-head">
@@ -111,7 +122,7 @@
             <p class="muted">Each class login gets a random one-time password (shown once to the admin). The teacher must change it at the first login. Use "Reset password" to issue a new one.</p>
             <div class="table-wrap">
                 <table class="admin-table compact-table">
-                    <thead><tr><th>Username</th><th>Role</th><th>Faculty</th><th>Class / Year</th><th>Students</th><th>Status</th><th>Actions</th></tr></thead>
+                    <thead><tr><th>Username</th><th>Role</th><th>Faculty / Stream</th><th>Class / Year</th><th>Specialisation</th><th>Submitted / Reg.</th><th>Status</th><th>Actions</th></tr></thead>
                     <tbody>
                     {% for account in accounts %}
                     <tr>
@@ -119,7 +130,8 @@
                         <td>{{ 'Administrator' if account.role == 'admin' else 'Teacher' }}</td>
                         <td>{{ 'All faculties' if account.assigned_faculty == '*' else (account.assigned_faculty or '—') }}</td>
                         <td>{{ 'All classes' if account.assigned_class_name == '*' else (account.assigned_class_name or 'Not assigned') }}</td>
-                        <td>{{ student_counts.get(account.assigned_class_name, 0) if account.assigned_class_name and account.assigned_class_name != '*' else '—' }}</td>
+                        <td>{{ account.assigned_specialisation or '—' }}</td>
+                        <td>{% if account.assigned_class_name and account.assigned_class_name != '*' %}{{ submitted_counts.get(account.assigned_class_name, 0) }} / {{ student_counts.get(account.assigned_class_name, 0) }}{% else %}—{% endif %}</td>
                         <td><span class="badge {{ 'status-approved' if account.is_active else 'status-rejected' }}">{{ 'Active' if account.is_active else 'Inactive' }}</span></td>
                         <td>
                             {% if account.id != logged_user.id %}
@@ -177,6 +189,12 @@
                                                 {% endfor %}
                                             </select>
                                         </label>
+                                        <label>B.Sc. Specialisation <span class="muted">(optional)</span>
+                                            <select name="specialisation">
+                                                <option value="">All specialisations</option>
+                                                {% for spec in bsc_specialisations %}<option value="{{ spec.name }}" {{ "selected" if spec.name == account.assigned_specialisation else "" }}>{{ spec.name }}</option>{% endfor %}
+                                            </select>
+                                        </label>
                                         <button class="mini-btn" type="submit">Save</button>
                                     </form>
                                 </details>
@@ -203,7 +221,7 @@
                         <td><strong>{{ row.year }}</strong></td>
                         <td>{{ row.semesters[0] }}</td>
                         <td>{{ row.semesters[1] }}</td>
-                        <td>{% for item in row.classes %}<span class="tag">{{ item }} · <code>{{ class_usernames.get(item, '') }}</code></span> {% endfor %}</td>
+                        <td>{% for item in row.classes %}<span class="tag">{{ item }} · <code>{{ standard_class_usernames.get(item, '') }}</code>{% if class_usernames.get(item) %} / <code>{{ class_usernames.get(item) }}</code>{% endif %}</span> {% endfor %}</td>
                     </tr>
                     {% endfor %}
                     </tbody>

@@ -1,0 +1,98 @@
+Faculty,Class,Semester,Category,Subject Name,Course Code,Credits,Type,Elective Group,Choose Count,Option
+B.Com.,FYBCom,Semester I,Subject 1 (Major),Financial Accounting-I,FAC101T,4,Optional,Subject I (Major),1,Accountancy and Taxation
+B.Com.,FYBCom,Semester I,Subject 1 (Major),Basics of Cost and Management Accounting and Material Accounting-I,CMA102T,4,Optional,Subject I (Major),1,Cost and Management Accounting
+B.Com.,FYBCom,Semester I,Subject 1 (Major),Modern Office Management-I,MOM103T,4,Optional,Subject I (Major),1,Business Administration
+B.Com.,FYBCom,Semester I,Subject 1 (Major),Fundamentals of Marketing-I,FOM104T,4,Optional,Subject I (Major),1,Marketing
+B.Com.,FYBCom,Semester I,Subject 1 (Major),Business Environment and Entrepreneurship-I,BEE105T,4,Optional,Subject I (Major),1,Business Practices and Cooperation
+B.Com.,FYBCom,Semester I,Subject 1 (Major),Fundamentals of Banking-I,FOB106T,4,Optional,Subject I (Major),1,Banking Finance and Insurance
+B.Com.,FYBCom,Semester I,Subject 1 (Major),Indian Legal System and Legal Method-I,ILS107T,4,Optional,Subject I (Major),1,Business Laws
+B.Com.,FYBCom,Semester I,Subject 1 (Major),Statistical Decision Analysis-I,SDA108T,4,Optional,Subject I (Major),1,Business Mathematics and Statistics
+B.Com.,FYBCom,Semester I,Subject 3 (Major),Introduction to Behavioural Economics,IBE109T,4,Compulsory,,,
+B.Com.,FYBCom,Semester I,Open Elective (OE),Open Elective (GE/OE) - from other faculty basket,,2,Compulsory,,,
+B.Com.,FYBCom,Semester I,Skill Enhancement (SEC),Business Accounting-I,SEC111COM,2,Compulsory,,,
+B.Com.,FYBCom,Semester I,Ability Enhancement (AEC),English-I,AEC112COM,2,Compulsory,,,
+B.Com.,FYBCom,Semester I,Value Education (VEC),Environmental Science,VEC101T,2,Compulsory,,,
+B.Com.,FYBCom,Semester I,Indian Knowledge System (IKS),Generic IKS (SPPU Basket),IKS,2,Compulsory,,,
+B.Com.,FYBCom,Semester II,Subject 1 (Major),Financial Accounting-II,FAC121T,4,Optional,Subject I (Major),1,Accountancy and Taxation
+B.Com.,FYBCom,Semester II,Subject 1 (Major),Inventory Labour and Overhead Accounting-II,ILO122T,4,Optional,Subject I (Major),1,Cost and Management Accounting
+B.Com.,FYBCom,Semester II,Subject 1 (Major),Principles and Functions of Management-II,PFM123T,4,Optional,Subject I (Major),1,Business Administration
+B.Com.,FYBCom,Semester II,Subject 1 (Major),Fundamentals of Marketing-II,FOM124T,4,Optional,Subject I (Major),1,Marketing
+B.Com.,FYBCom,Semester II,Subject 1 (Major),History Principles and Management of Cooperation-II,PMC125T,4,Optional,Subject I (Major),1,Business Practices and Cooperation
+B.Com.,FYBCom,Semester II,Subject 1 (Major),Fundamentals of Insurance-II,FI126T,4,Optional,Subject I (Major),1,Banking Finance and Insurance
+B.Com.,FYBCom,Semester II,Subject 1 (Major),Start up and Insurance Law-II,SEL127T,4,Optional,Subject I (Major),1,Business Laws
+B.Com.,FYBCom,Semester II,Subject 1 (Major),Probability Theory-II,PT128T,4,Optional,Subject I (Major),1,Business Mathematics and Statistics
+B.Com.,FYBCom,Semester II,Subject 3 (Major),Market Structure and Welfare Economics,MSE129T,4,Compulsory,,,
+B.Com.,FYBCom,Semester II,Open Elective (OE),Open Elective (GE/OE) - from other faculty basket,,2,Compulsory,,,
+B.Com.,SYBCom,Semester III,Major Mandatory,Corporate Accounting-I,CA201-T,4,Compulsory,,,
+B.Com.,SYBCom,Semester III,Major Mandatory,Forensic Accounting and Fraud Detection-I,FAFD202-T,2,Optional,Major Specialisation,1,Accountancy and Taxation
+B.Com.,SYBCom,Semester III,Major Mandatory,Methods of Costing-I,MOC203-T,2,Optional,Major Specialisation,1,Cost and Management Accounting
+B.Com.,SYBCom,Semester III,Major Mandatory,Enterprise Management System-I,EMS204-T,2,Optional,Major Specialisation,1,Business Administration
+B.Com.,SYBCom,Semester III,Major Mandatory,Services Marketing,SM205-T,2,Optional,Major Specialisation,1,Marketing
+B.Com.,SYBCom,Semester III,Major Mandatory,Entrepreneurship Scenario and Institutional Support,ESIS206-T,2,Optional,Major Specialisation,1,Business Practices and Cooperation
+B.Com.,SYBCom,Semester III,Major Mandatory,Indian Banking System-I,IBS207-T,2,Optional,Major Specialisation,1,Banking Finance and Insurance
+B.Com.,SYBCom,Semester III,Major Mandatory,Consumer Protection Law-I,CPL208-T,2,Optional,Major Specialisation,1,Business Laws
+B.Com.,SYBCom,Semester III,Major Mandatory,Operations Research-I,OR209-T,2,Optional,Major Specialisation,1,Business Mathematics and Statistics
+B.Com.,SYBCom,Semester III,Minor,Macro Economics,ME241-T,4,Compulsory,,,
+B.Com.,SYBCom,Semester III,Open Elective (OE),Open Elective (GE/OE) - from other faculty basket,,2,Compulsory,,,
+B.Com.,SYBCom,Semester III,Vocational Skill (VSC),Computerized Accounting-I,CA221-P,2,Compulsory,,,
+B.Com.,SYBCom,Semester III,Ability Enhancement (AEC),Modern Indian Language-I (Marathi/Hindi/Sanskrit/Urdu/Sindhi),,2,Compulsory,,,
+B.Com.,SYBCom,Semester III,Indian Knowledge System (IKS),Ancient Accounting Systems in India,AASI231IKS-T,2,Optional,IKS (Major Related),1,Accountancy and Taxation
+B.Com.,SYBCom,Semester III,Indian Knowledge System (IKS),Costing Systems in Ancient India,CSAI232IKS-T,2,Optional,IKS (Major Related),1,Cost and Management Accounting
+B.Com.,SYBCom,Semester III,Indian Knowledge System (IKS),Indian Ethical and Value Based Management,IEVBM233IKS-T,2,Optional,IKS (Major Related),1,Business Administration
+B.Com.,SYBCom,Semester III,Indian Knowledge System (IKS),Marketing Practices in Ancient India,MPAI234IKS-T,2,Optional,IKS (Major Related),1,Marketing
+B.Com.,SYBCom,Semester III,Indian Knowledge System (IKS),Business Practices in Ancient India,BPAI235IKS-T,2,Optional,IKS (Major Related),1,Business Practices and Cooperation
+B.Com.,SYBCom,Semester III,Indian Knowledge System (IKS),Ancient Banking Systems in India,ABSI236IKS-T,2,Optional,IKS (Major Related),1,Banking Finance and Insurance
+B.Com.,SYBCom,Semester III,Indian Knowledge System (IKS),Ancient Indian Legal System,JSAI237IKS-T,2,Optional,IKS (Major Related),1,Business Laws
+B.Com.,SYBCom,Semester III,Indian Knowledge System (IKS),Ancient and Modern Statistics in India,AMSI238IKS-T,2,Optional,IKS (Major Related),1,Business Mathematics and Statistics
+B.Com.,SYBCom,Semester III,Co-curricular (CC),Co-curricular Course - from University Basket,,2,Compulsory,,,
+B.Com.,SYBCom,Semester III,Field Project (FP),Field Project in Accountancy and Taxation,AT231FP-P,2,Optional,Field Project,1,Accountancy and Taxation
+B.Com.,SYBCom,Semester III,Field Project (FP),Field Project in Cost and Management Accounting,CMA232FP-P,2,Optional,Field Project,1,Cost and Management Accounting
+B.Com.,SYBCom,Semester III,Field Project (FP),Field Project in Business Administration,BA233FP-P,2,Optional,Field Project,1,Business Administration
+B.Com.,SYBCom,Semester III,Field Project (FP),Field Project in Marketing,M234FP-P,2,Optional,Field Project,1,Marketing
+B.Com.,SYBCom,Semester III,Field Project (FP),Field Project in Business Practices and Cooperation,BPC235FP-P,2,Optional,Field Project,1,Business Practices and Cooperation
+B.Com.,SYBCom,Semester III,Field Project (FP),Field Project in Banking Finance and Insurance,BFI236FP-P,2,Optional,Field Project,1,Banking Finance and Insurance
+B.Com.,SYBCom,Semester III,Field Project (FP),Field Project in Business Laws,BL237FP-P,2,Optional,Field Project,1,Business Laws
+B.Com.,SYBCom,Semester III,Field Project (FP),Field Project in Business Mathematics Statistics and Analytics,BMSA238FP-P,2,Optional,Field Project,1,Business Mathematics and Statistics
+B.Com.,SYBCom,Semester IV,Major Mandatory,Corporate Accounting-II,CA251T,4,Compulsory,,,
+B.Com.,SYBCom,Semester IV,Major Mandatory,Forensic Accounting and Fraud Detection-II,FAFD252T,2,Optional,Major Specialisation,1,Accountancy and Taxation
+B.Com.,SYBCom,Semester IV,Major Mandatory,Methods of Costing-II,MOC253T,2,Optional,Major Specialisation,1,Cost and Management Accounting
+B.Com.,SYBCom,Semester IV,Major Mandatory,Enterprise Management System-II,EMS254T,2,Optional,Major Specialisation,1,Business Administration
+B.Com.,SYBCom,Semester IV,Major Mandatory,Tourism Marketing,TM255T,2,Optional,Major Specialisation,1,Marketing
+B.Com.,SYBCom,Semester IV,Major Mandatory,Management of Cooperative Housing Societies,MCHS256T,2,Optional,Major Specialisation,1,Business Practices and Cooperation
+B.Com.,SYBCom,Semester IV,Major Mandatory,Indian Banking System-II,IBS257T,2,Optional,Major Specialisation,1,Banking Finance and Insurance
+B.Com.,SYBCom,Semester IV,Major Mandatory,Consumer Protection Law-II,CPL258T,2,Optional,Major Specialisation,1,Business Laws
+B.Com.,TYBCom,Semester V,Major Mandatory,Auditing and Ethics,AE302MJ,4,Compulsory,,,
+B.Com.,TYBCom,Semester V,Major Mandatory,Company Law,CL303MJ,4,Compulsory,,,
+B.Com.,TYBCom,Semester V,Major Mandatory,Advanced Accounting-I,AA301MJ,4,Optional,Major Specialisation,1,Accountancy and Taxation
+B.Com.,TYBCom,Semester V,Major Mandatory,Techniques of Costing-I,TOC304MJ,4,Optional,Major Specialisation,1,Cost and Management Accounting
+B.Com.,TYBCom,Semester V,Major Mandatory,Leadership Skills and Managerial Effectiveness,LSME305MJ,4,Optional,Major Specialisation,1,Business Administration
+B.Com.,TYBCom,Semester V,Major Mandatory,Consumer Behaviour and Insights,CBI306MJ,4,Optional,Major Specialisation,1,Marketing
+B.Com.,TYBCom,Semester V,Major Mandatory,Entrepreneurship and Start-up Ecosystem in India,ESE307MJ,4,Optional,Major Specialisation,1,Business Practices and Cooperation
+B.Com.,TYBCom,Semester V,Major Mandatory,Financial Markets and Institutions,FMI308MJ,4,Optional,Major Specialisation,1,Banking Finance and Insurance
+B.Com.,TYBCom,Semester V,Major Mandatory,Maharashtra Cooperative Societies Act 1960,MCSA309MJ,4,Optional,Major Specialisation,1,Business Laws
+B.Com.,TYBCom,Semester V,Major Mandatory,Business Analytics-I,BA310MJ,4,Optional,Major Specialisation,1,Business Mathematics and Statistics
+B.Com.,TYBCom,Semester V,Major Elective,Business Regulatory Framework-I,BRF311MJ,4,Compulsory,,,
+B.Com.,TYBCom,Semester V,Minor,Indian Economy,IE341MN,2,Optional,Minor Subject,1,Indian Economy
+B.Com.,TYBCom,Semester V,Minor,International Economics,IE342MN,2,Optional,Minor Subject,1,International Economics
+B.Com.,TYBCom,Semester V,Vocational Skill (VSC),SAP FICO Accounting-I,SAP321MJP,2,Optional,VSC,1,SAP FICO Accounting-I
+B.Com.,TYBCom,Semester V,Vocational Skill (VSC),Statistics with MS Excel,SME322MJP,2,Optional,VSC,1,Statistics with MS Excel
+B.Com.,TYBCom,Semester V,Field Project (FP),Field Project-II: Accountancy and Taxation,AT331FPP,2,Optional,Field Project,1,Accountancy and Taxation
+B.Com.,TYBCom,Semester V,Field Project (FP),Field Project-II: Cost and Management Accounting,CMA332FPP,2,Optional,Field Project,1,Cost and Management Accounting
+B.Com.,TYBCom,Semester V,Field Project (FP),Field Project-II: Business Administration,BA333FPP,2,Optional,Field Project,1,Business Administration
+B.Com.,TYBCom,Semester V,Field Project (FP),Field Project-II: Marketing,M334FPP,2,Optional,Field Project,1,Marketing
+B.Com.,TYBCom,Semester V,Field Project (FP),Field Project-II: Business Practices and Cooperation,BPC335FPP,2,Optional,Field Project,1,Business Practices and Cooperation
+B.Com.,TYBCom,Semester V,Field Project (FP),Field Project-II: Banking Finance and Insurance,BFI336FPP,2,Optional,Field Project,1,Banking Finance and Insurance
+B.Com.,TYBCom,Semester V,Field Project (FP),Field Project-II: Business Laws,BL337FPP,2,Optional,Field Project,1,Business Laws
+B.Com.,TYBCom,Semester V,Field Project (FP),Field Project-II: Business Mathematics Statistics and Analytics,BMSA338FPP,2,Optional,Field Project,1,Business Mathematics and Statistics
+B.Com.,TYBCom,Semester VI,Major Mandatory,Income Tax Act 2025,ITA351MJ,4,Compulsory,,,
+B.Com.,TYBCom,Semester VI,Major Mandatory,Advanced Accounting-II,AA352MJ,4,Optional,Major Specialisation,1,Accountancy Taxation and Auditing
+B.Com.,TYBCom,Semester VI,Major Mandatory,Introduction to Management Accounting,IMA353MJ,4,Optional,Major Specialisation,1,Accountancy Taxation and Auditing
+B.Com.,TYBCom,Semester VI,Major Mandatory,Techniques of Costing-II,TOC354MJ,4,Optional,Major Specialisation,1,Cost and Management Accounting
+B.Com.,TYBCom,Semester VI,Major Mandatory,Introduction to Cost Audit and Management Audit,CAMA355MJ,4,Optional,Major Specialisation,1,Cost and Management Accounting
+B.Com.,TYBCom,Semester VI,Major Mandatory,Logistic and Supply Chain Management,LSCM356MJ,4,Optional,Major Specialisation,1,Business Administration
+B.Com.,TYBCom,Semester VI,Major Mandatory,Conflict Management and Negotiations Skills,CMNS357MJ,4,Optional,Major Specialisation,1,Business Administration
+B.Com.,TYBCom,Semester VI,Major Mandatory,Retail Marketing and Management,RMM358MJ,4,Optional,Major Specialisation,1,Marketing
+B.Com.,TYBCom,Semester VI,Major Mandatory,Strategic Marketing Management,SMM359MJ,4,Optional,Major Specialisation,1,Marketing
+B.Com.,TYBCom,Semester VI,Major Mandatory,Business Ethics and Governance,BEG360MJ,4,Optional,Major Specialisation,1,Business Practices and Cooperation
+B.Com.,TYBCom,Semester VI,Major Mandatory,Entrepreneurship Innovation and Start-up Management,EISM361MJ,4,Optional,Major Specialisation,1,Business Practices and Cooperation
+B.Com.,TYBCom,Semester VI,Major Mandatory,Banking Law and Practices,BLP362MJ,4,Optional,Major Specialisation,1,Banking Finance and Insurance

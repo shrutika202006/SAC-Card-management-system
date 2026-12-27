@@ -48,6 +48,7 @@
                 <dl class="detail-list">
                     <dt>Course / Faculty</dt><dd>{{ student.faculty or '—' }}</dd>
                     <dt>Department / Class</dt><dd>{{ student.class_name or '—' }}</dd>
+                    {% if student.specialisation %}<dt>Specialisation</dt><dd>{{ student.specialisation }}</dd>{% endif %}
                 </dl>
             </section>
         </div>

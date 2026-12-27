@@ -25,6 +25,26 @@ document.addEventListener("DOMContentLoaded", () => {
     };
     const facultySelect = document.querySelector("#faculty");
     const classSelect = document.querySelector("#class_name");
+    const specRow = document.querySelector("[data-bsc-specialisation-row]");
+    const specSelect = document.querySelector("#specialisation");
+    const updateSpecialisationVisibility = (clearWhenHidden = false) => {
+        if (!specRow || !specSelect || !facultySelect) {
+            return;
+        }
+        const isBsc = facultySelect.value === "B.Sc.";
+        specRow.hidden = !isBsc;
+        specSelect.disabled = !isBsc;
+        specSelect.required = isBsc && specSelect.dataset.hasEnabled === "true";
+        if (isBsc) {
+            const current = specSelect.dataset.currentSpecialisation || specSelect.value;
+            if (current) {
+                specSelect.value = current;
+            }
+        } else if (clearWhenHidden) {
+            specSelect.value = "";
+            specSelect.dataset.currentSpecialisation = "";
+        }
+    };
     if (facultySelect && classSelect) {
         const updateClasses = () => {
             const current = classSelect.dataset.currentClass || classSelect.value;
@@ -44,9 +64,17 @@ document.addEventListener("DOMContentLoaded", () => {
         facultySelect.addEventListener("change", () => {
             classSelect.dataset.currentClass = "";
             updateClasses();
+            updateSpecialisationVisibility(true);
             classSelect.dispatchEvent(new Event("change"));
         });
+        specSelect?.addEventListener("change", () => {
+            specSelect.dataset.currentSpecialisation = specSelect.value;
+        });
         updateClasses();
+        updateSpecialisationVisibility(false);
+    } else if (specRow && specSelect && facultySelect) {
+        facultySelect.addEventListener("change", () => updateSpecialisationVisibility(true));
+        updateSpecialisationVisibility(false);
     }
 
     // Semester dropdown: only the two semesters of the chosen year (FY: I-II, SY: III-IV ...).
@@ -1003,6 +1031,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 class_name: field("class_name")?.value || "",
                 semester: field("semester")?.value || "",
                 academic_year: field("academic_year")?.value || "",
+                specialisation: field("specialisation")?.value || "",
             });
             if (!params.get("class_name") || !params.get("semester") || !params.get("academic_year")) {
                 syllabusPreview.hidden = true;
@@ -1026,7 +1055,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 syllabusPreview.hidden = true;
             }
         };
-        ["faculty", "class_name", "semester", "academic_year"].forEach(name => field(name)?.addEventListener("change", refresh));
+        ["faculty", "class_name", "semester", "academic_year", "specialisation"].forEach(name => field(name)?.addEventListener("change", refresh));
         window.setTimeout(refresh, 300);
     }
 
@@ -1050,4 +1079,129 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         });
     });
+
+    // Client-side English-to-Marathi (Devanagari) phonetic transliteration (no API key needed).
+    const marathiInputs = document.querySelectorAll("[data-marathi-translit]");
+    if (marathiInputs.length) {
+        const nameDict = {
+            shrutika: "श्रुतिका", rahul: "राहुल", priya: "प्रिया", ganesh: "गणेश",
+            vaishnavi: "वैष्णवी", shubham: "शुभम", kakade: "काकडे", patil: "पाटील",
+            sharma: "शर्मा", pawar: "पवार", jadhav: "जाधव", deshmukh: "देशमुख",
+            kulkarni: "कुलकर्णी", joshi: "जोशी", shinde: "शिंदे", chavan: "चव्हाण",
+            sawant: "सावंत", bhosale: "भोसले", more: "मोरे", kale: "काळे",
+            gaikwad: "गायकवाड", kadam: "कदम", salunkhe: "साळुंखे", thorat: "थोरात",
+            nikam: "निकम", raut: "राऊत", sonawane: "सोनवणे", waghmare: "वाघमारे",
+            aarti: "आरती", pooja: "पूजा", sneha: "स्नेहा", neha: "नेहा",
+            ankita: "अंकिता", nikita: "निकिता", tejas: "तेजस", rohan: "रोहन",
+            rohit: "रोहित", omkar: "ओंकार", sagar: "सागर", akshay: "अक्षय",
+            pramod: "प्रमोद", sanjay: "संजय", vijay: "विजय", ajay: "अजय",
+            anil: "अनिल", sunil: "सुनिल", mahesh: "महेश", suresh: "सुरेश",
+            ramesh: "रमेश", rajesh: "राजेश", dinesh: "दिनेश", sachin: "सचिन",
+            sunita: "सुनिता", anita: "अनिता", kavita: "कविता", savita: "सविता",
+            manisha: "मनिषा", rekha: "रेखा", seema: "सीमा", meena: "मीना",
+            varsha: "वर्षा", archana: "अर्चना", vandana: "वंदना", suvarna: "सुवर्णा",
+            ashwini: "अश्विनी", pallavi: "पल्लवी", mayuri: "मयुरी", tanvi: "तन्वी",
+            aditya: "आदित्य", abhishek: "अभिषेक", nikhil: "निखिल", saurabh: "सौरभ",
+            pratik: "प्रतीक", rutuja: "ऋतुजा", pranjal: "प्रांजल", sakshi: "साक्षी",
+            shraddha: "श्रद्धा", komal: "कोमल", diksha: "दीक्षा", payal: "पायल",
+        };
+        const consonants = [
+            ["shr", "श्र"], ["ksh", "क्ष"], ["gny", "ज्ञ"], ["dny", "ज्ञ"],
+            ["chh", "छ"], ["kh", "ख"], ["gh", "घ"], ["ch", "च"], ["jh", "झ"],
+            ["th", "थ"], ["dh", "ध"], ["ph", "फ"], ["bh", "भ"], ["sh", "श"],
+            ["k", "क"], ["g", "ग"], ["j", "ज"], ["t", "त"], ["d", "द"],
+            ["n", "न"], ["p", "प"], ["f", "फ"], ["b", "ब"], ["m", "म"],
+            ["y", "य"], ["r", "र"], ["l", "ल"], ["v", "व"], ["w", "व"],
+            ["s", "स"], ["h", "ह"], ["z", "झ"], ["c", "क"], ["q", "क"],
+        ];
+        const vowelsInd = [
+            ["aa", "आ"], ["ee", "ई"], ["oo", "ऊ"], ["ai", "ऐ"], ["au", "औ"], ["ou", "औ"],
+            ["a", "अ"], ["i", "इ"], ["u", "उ"], ["e", "ए"], ["o", "ओ"],
+        ];
+        const matras = [
+            ["aa", "ा"], ["ee", "ी"], ["oo", "ू"], ["ai", "ै"], ["au", "ौ"], ["ou", "ौ"],
+            ["a", ""], ["i", "ि"], ["u", "ु"], ["e", "े"], ["o", "ो"],
+        ];
+        const matchToken = (str, idx, table) => {
+            for (const [rom, dev] of table) {
+                if (str.startsWith(rom, idx)) return [rom, dev];
+            }
+            return null;
+        };
+        const translitWord = word => {
+            if (!word || /[\u0900-\u097F]/.test(word)) return word;
+            const lower = word.toLowerCase();
+            if (nameDict[lower]) return nameDict[lower];
+            if (!/^[a-z]+$/.test(lower)) return word;
+            let out = "";
+            let i = 0;
+            while (i < lower.length) {
+                const c = matchToken(lower, i, consonants);
+                if (c) {
+                    const [rom, dev] = c;
+                    i += rom.length;
+                    const v = matchToken(lower, i, vowelsInd);
+                    if (v) {
+                        const [vRom] = v;
+                        const matra = matras.find(([m]) => m === vRom)?.[1] ?? "";
+                        out += dev + matra;
+                        i += vRom.length;
+                    } else if (i < lower.length) {
+                        out += dev + "्";
+                    } else {
+                        out += dev;
+                    }
+                    continue;
+                }
+                const v = matchToken(lower, i, vowelsInd);
+                if (v) {
+                    out += v[1];
+                    i += v[0].length;
+                    continue;
+                }
+                out += lower[i];
+                i += 1;
+            }
+            return out;
+        };
+        const toMarathi = text => text.split(/(\s+)/).map(part => (/^\s+$/.test(part) ? part : translitWord(part))).join("");
+
+        marathiInputs.forEach(input => {
+            input.addEventListener("blur", () => {
+                if (!/[A-Za-z]/.test(input.value)) return;
+                input.value = toMarathi(input.value);
+            });
+            input.addEventListener("input", () => {
+                // Convert completed English words on space/separator so typing stays smooth and editable.
+                if (/[A-Za-z]+\s$/.test(input.value)) {
+                    input.value = toMarathi(input.value);
+                }
+            });
+            input.closest("form")?.addEventListener("submit", () => {
+                if (/[A-Za-z]/.test(input.value)) {
+                    input.value = toMarathi(input.value);
+                }
+            });
+        });
+
+        // Auto-fill empty Marathi student name field from English full name field.
+        const engName = document.querySelector("#name");
+        const marathiName = document.querySelector("#devanagari_name");
+        if (engName && marathiName) {
+            let userEditedMarathi = Boolean(marathiName.value.trim());
+            marathiName.addEventListener("input", () => {
+                userEditedMarathi = Boolean(marathiName.value.trim());
+            });
+            const syncFromEnglish = () => {
+                if (!userEditedMarathi && engName.value.trim()) {
+                    marathiName.value = toMarathi(engName.value);
+                }
+            };
+            engName.addEventListener("blur", syncFromEnglish);
+            engName.addEventListener("change", syncFromEnglish);
+            if (!userEditedMarathi && engName.value.trim()) {
+                syncFromEnglish();
+            }
+        }
+    }
 });
